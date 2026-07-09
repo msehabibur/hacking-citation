@@ -92,7 +92,7 @@
             </span>
             <span class="pmeta">${pp.year || '—'} · ${esc(pp.venue || '—')}
               ${pp.doi ? `· <a href="https://doi.org/${escapeHtml(pp.doi)}" target="_blank" rel="noopener">${escapeHtml(pp.doi)}</a>` : ''}
-              ${pp.scholarCitedBy != null ? `· Scholar cited-by ${pp.scholarCitedBy}` : ''}
+              ${pp.scholarCitedBy != null ? `· cited-by ${pp.scholarCitedBy}` : ''}
             </span>
             <span class="pauthors">${authors ? `<strong>Verified authors (${escapeHtml(pp.authorsSource || '—')}):</strong> ${esc(authors)}`
               : '<em class="muted">No verified author list yet — click “Resolve all author lists”.</em>'}</span>
@@ -407,7 +407,7 @@
         <td>${r.independent}</td><td>${r.dependent}</td><td>${r.unverified}</td>
         <td>${r.scholarCitedBy == null ? '' : r.scholarCitedBy}</td></tr>`).join('');
       el.innerHTML = `<table class="data"><thead><tr><th>Cited paper</th><th>Year</th><th>Total</th>
-        <th>Independent</th><th>Dependent</th><th>Unverified</th><th>Scholar cited-by</th></tr></thead><tbody>${rows}</tbody></table>`;
+        <th>Independent</th><th>Dependent</th><th>Unverified</th><th>Cited-by</th></tr></thead><tbody>${rows}</tbody></table>`;
       return;
     }
     if (tab === 'impact') {

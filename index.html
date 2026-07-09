@@ -51,20 +51,31 @@
   <main class="content">
     <!-- STEP 1 -->
     <section class="panel" data-panel="1">
-      <h2>1 · Paste your Google Scholar profile link</h2>
+      <h2>1 · Import your publications</h2>
+
       <div class="card hero-input">
+        <h3>Recommended: find your author profile <span class="muted">(reliable everywhere, no setup)</span></h3>
+        <p class="muted">Searches OpenAlex — the open scholarly database — directly from your browser.
+        Publications arrive with verified author lists already attached.</p>
+        <div class="row">
+          <input id="authorSearchInput" type="text" class="big-input" placeholder="Type your name, e.g. Habibur Rahman" />
+          <button id="authorSearchBtn" class="btn primary">Search</button>
+        </div>
+        <div id="authorSearchResults" class="matches"></div>
+        <div id="importStatus" class="status"></div>
+      </div>
+
+      <details class="card">
+        <summary><strong>Alternative:</strong> import from a Google Scholar profile link</summary>
+        <p class="muted">Google Scholar blocks automated access from websites, so this route depends on
+        public relays and often fails on the hosted site. It works reliably when running the app locally
+        (<code>./start.command</code>) or with a personal proxy configured below.</p>
         <label class="mini block big-label">Google Scholar profile URL
           <input id="profileUrlInput" type="url" class="big-input"
             placeholder="https://scholar.google.com/citations?user=vkAPzB0AAAAJ&hl=en" />
         </label>
-        <button id="analyzeUrlBtn" class="btn primary big">Fetch publications →</button>
-        <div id="importStatus" class="status"></div>
-      </div>
-
-      <div class="note">
-        The app pulls your publication list straight from the link, then verifies every author list from
-        OpenAlex/Crossref. Nothing is uploaded — everything runs in your browser.
-      </div>
+        <button id="analyzeUrlBtn" class="btn">Fetch from Scholar →</button>
+      </details>
 
       <details class="card">
         <summary>Scholar didn't load? (reliability &amp; advanced options)</summary>

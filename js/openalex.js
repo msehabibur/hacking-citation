@@ -127,6 +127,34 @@
     return out;
   }
 
+  /**
+   * Fetch ALL works for an OpenAlex author id, via cursor paging. Each work
+   * arrives with its full authorship list, so papers imported this way are
+   * already "resolved" — no separate verification round-trips needed.
+   */
+  async function getAuthorWorks(authorId, onProgress) {
+    if (!authorId) return [];
+    const bare = String(authorId).replace('https://openalex.org/', '');
+    let cursor = '*';
+    const out = [];
+    let total = null;
+    let guard = 0;
+    while (cursor && guard < 100) {
+      guard++;
+      const url = `${AppConfig.openAlexBase}/works?filter=author.id:${encodeURIComponent(bare)}` +
+        `&per-page=200&cursor=${encodeURIComponent(cursor)}&select=${WORK_SELECT}&${mailtoParam()}`;
+      const res = await fetchJSON(url);
+      if (!res) break;
+      if (total == null) total = (res.meta && res.meta.count) || 0;
+      const results = res.results || [];
+      for (const w of results) out.push(shapeWork(w));
+      if (onProgress) onProgress(out.length, total);
+      cursor = res.meta && res.meta.next_cursor;
+      if (!results.length) break;
+    }
+    return out;
+  }
+
   /** Search author profiles by name (used to help identity confirmation). */
   async function searchAuthors(name, perPage = 10) {
     if (!name) return [];
@@ -175,6 +203,6 @@
   }
 
   window.OpenAlex = {
-    getByDoi, getById, searchByTitle, getCitingWorks, searchAuthors, getSources, shapeWork, extractAuthors,
+    getByDoi, getById, searchByTitle, getCitingWorks, getAuthorWorks, searchAuthors, getSources, shapeWork, extractAuthors,
   };
 })();

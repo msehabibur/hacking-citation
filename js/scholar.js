@@ -189,9 +189,9 @@
       catch (e) {
         if (page === 0) {
           throw new Error(
-            'Could not fetch this profile from a static page. Google Scholar blocks automated ' +
-            'access (reason: ' + (e && e.message) + '). Set up a free personal proxy (see README → ' +
-            '“Reliable Scholar fetching”) and paste its URL in Settings, then try again.'
+            'Google Scholar blocked the fetch (' + (e && e.message) + '). ' +
+            'Use the recommended option above instead — search your name and import your ' +
+            'publications from OpenAlex. It needs no proxy and includes verified author lists.'
           );
         }
         break; // partial data from earlier pages is still usable

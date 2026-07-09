@@ -150,6 +150,14 @@
       Store.get().meta.scholarProfileUrl = e.target.value.trim(); Store.autosave();
     });
 
+    // Primary path: OpenAlex author search → import works (verified authors included).
+    $('#authorSearchBtn').addEventListener('click', searchAuthorProfiles);
+    $('#authorSearchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') searchAuthorProfiles(); });
+    $('#authorSearchResults').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-action="import-author"]'); if (!b) return;
+      importAuthorWorks(b.dataset.id, b.dataset.name);
+    });
+
     // Offline fallback: upload saved HTML.
     setupDrop('#scholarDrop', '#scholarFile', handleScholarFile);
     $('#scholarFile').addEventListener('change', (e) => { if (e.target.files[0]) handleScholarFile(e.target.files[0]); });
@@ -168,6 +176,69 @@
     } catch (err) {
       status('#importStatus', err.message, 'err');
     } finally { btn.disabled = false; }
+  }
+
+  async function searchAuthorProfiles() {
+    const q = $('#authorSearchInput').value.trim();
+    if (!q) return toast('Type your name first.');
+    const box = $('#authorSearchResults');
+    box.innerHTML = '<p class="muted">Searching OpenAlex…</p>';
+    try {
+      const matches = await window.OpenAlex.searchAuthors(q, 8);
+      if (!matches.length) { box.innerHTML = '<p class="muted">No profiles found — try another spelling of your name.</p>'; return; }
+      box.innerHTML = matches.map((a) => `
+        <div class="match">
+          <div>
+            <strong>${window.Util.escapeHtml(a.name)}</strong>
+            <div class="muted">${window.Util.escapeHtml(a.topInstitution || 'affiliation unknown')} ·
+              ${a.worksCount || 0} works · ${a.citedByCount || 0} citations
+              ${a.orcid ? '· ORCID ' + window.Util.escapeHtml(a.orcid.replace('https://orcid.org/', '')) : ''}</div>
+          </div>
+          <button class="btn primary" data-action="import-author"
+            data-id="${window.Util.escapeHtml(a.openalexId)}" data-name="${window.Util.escapeHtml(a.name)}">This is me — import</button>
+        </div>`).join('') +
+        '<p class="muted">Not sure which is you? Pick the one matching your affiliation and paper count. ' +
+        'If your papers are split across two profiles, import one, then search and import the other — they merge.</p>';
+    } catch (err) { box.innerHTML = `<p class="status err">${err.message}</p>`; }
+  }
+
+  async function importAuthorWorks(authorId, authorName) {
+    status('#importStatus', 'Importing publications from OpenAlex…');
+    try {
+      const works = await window.OpenAlex.getAuthorWorks(authorId, (n, total) =>
+        status('#importStatus', `Importing publications from OpenAlex… ${n}/${total || '?'}`));
+      if (!works.length) throw new Error('No works found on that profile.');
+      const p = Store.get();
+      // Additive merge: skip works already imported (by OpenAlex id or DOI).
+      const seen = new Set(p.papers.flatMap((x) => [x.openalexId, x.doi].filter(Boolean)));
+      const fresh = works.filter((w) => w && w.title && !seen.has(w.openalexId) && !(w.doi && seen.has(w.doi)));
+      const newPapers = fresh.map((w) => ({
+        id: uid('paper'),
+        title: w.title, canonicalTitle: w.title, year: w.year,
+        venue: w.venue, issn_l: w.issn_l, issn: w.issn, publisher: w.publisher, type: w.type,
+        doi: w.doi, openalexId: w.openalexId,
+        authors: w.authors, authorsSource: 'OpenAlex', authorsVerified: (w.authors || []).length > 0,
+        resolveStatus: (w.authors || []).length ? 'resolved' : 'unresolved',
+        scholarAuthors: '', scholarCitedBy: w.citedByCount, scholarUrl: null,
+        sourceUrl: w.sourceUrl || (w.doi ? `https://doi.org/${w.doi}` : null),
+        candidates: [], include: true, manual: false,
+      }));
+      newPapers.sort((a, b) => (b.scholarCitedBy || 0) - (a.scholarCitedBy || 0));
+      p.papers = p.papers.concat(newPapers);
+      p.meta.authorConfirmedName = p.meta.authorConfirmedName || authorName || '';
+      p.meta.openalexAuthorId = authorId;
+      p.meta.scholarImportedAt = nowIso();
+      const variants = new Set(p.meta.authorNameVariants || []);
+      window.Scholar.nameVariants(authorName).forEach((v) => variants.add(v));
+      p.meta.authorNameVariants = [...variants];
+      Store.log('import', `Imported ${newPapers.length} works from OpenAlex profile ${authorId}`);
+      Store.autosave();
+      markStepDone(1); markStepDone(3);
+      refreshAll();
+      status('#importStatus', `Imported ${newPapers.length} publications for “${authorName}” — author lists already verified. Review them in step 3.`, 'ok');
+      toast(`${newPapers.length} publications imported with verified author lists.`);
+      setStep(3);
+    } catch (err) { status('#importStatus', err.message, 'err'); }
   }
 
   async function handleScholarFile(file) {
