@@ -626,6 +626,7 @@
         onProgress: (phase, done, total, label) => {
           if (phase === 'paper') setBar(Math.round((done / (total || 1)) * 100), `Paper ${done + 1}/${total}: ${label || ''}`);
           else if (phase === 'citing') $('#runLabel').textContent = `Fetching citing papers (${done}/${total || '?'}) for “${(label || '').slice(0, 60)}”`;
+          else if (phase === 'cooldown') setBar(100, `⏳ ${label}`);
           else if (phase === 'impact') { setBar(100, `Fetching journal impact metrics (${done}/${total})…`); }
         },
       });
@@ -637,11 +638,18 @@
       p.analysis = result;
       Store.log('analyze', `Analyzed ${result.analyzedPaperCount} papers → ${result.summary.totalCitations} citations (${result.summary.totalIndependent} independent)`);
       Store.autosave();
-      setBar(100, `Done: ${result.summary.totalCitations} citations, ${result.summary.totalIndependent} independent.`);
+      const nFailed = (result.fetchFailed || []).length;
+      if (nFailed) {
+        setBar(100, `Done with gaps: ${result.summary.totalCitations} citations found, but ${nFailed} paper(s) ` +
+          `could not be looked up due to rate limits — click “Re-run analysis” in a few minutes to complete them.`);
+        toast(`⚠ ${nFailed} paper(s) skipped by rate limits — re-run later to complete.`, 6000);
+      } else {
+        setBar(100, `Done: ${result.summary.totalCitations} citations, ${result.summary.totalIndependent} independent.`);
+        toast('Analysis complete.');
+      }
       markStepDone(6);
       refreshResults();
       setStep(7);
-      toast('Analysis complete.');
     } catch (err) {
       $('#runLabel').textContent = 'Error: ' + err.message;
       toast('Analysis error: ' + err.message);

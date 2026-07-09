@@ -130,21 +130,22 @@
     const perPaper = [];
     const sourceIds = new Set();
 
-    for (let i = 0; i < papers.length; i++) {
-      const paper = papers[i];
-      onProgress('paper', i, papers.length, paper.canonicalTitle || paper.title);
-
-      let oaCiting = [];
+    // Process one paper: fetch its citing works and classify them.
+    // Returns false if the citing-works lookup FAILED (e.g. rate limit) —
+    // a failure is NOT the same as "this paper has zero citations".
+    async function processPaper(paper, i, total) {
+      onProgress('paper', i, total, paper.canonicalTitle || paper.title);
+      let oaCiting;
       try {
         oaCiting = await window.OpenAlex.getCitingWorks(paper.openalexId, (f, t) =>
           onProgress('citing', f, t, paper.title));
-      } catch (e) { /* fail soft per paper */ }
+      } catch (e) { return false; }
 
       let s2Citing = [];
       if (useS2) {
         try {
           s2Citing = await window.SemanticScholar.getCitingPapers(paper.doi || paper.openalexId, () => {});
-        } catch (e) { /* optional */ }
+        } catch (e) { /* optional source */ }
       }
 
       const merged = mergeCiting(oaCiting, s2Citing);
@@ -166,6 +167,32 @@
         total: merged.length, independent: pInd, dependent: pDep, unverified: pUnv,
         scholarCitedBy: paper.scholarCitedBy,
       });
+      return true;
+    }
+
+    let failedPapers = [];
+    for (let i = 0; i < papers.length; i++) {
+      if (!(await processPaper(papers[i], i, papers.length))) failedPapers.push(papers[i]);
+    }
+
+    // Rate-limit recovery: wait out the throttle once, then retry the failures.
+    if (failedPapers.length) {
+      onProgress('cooldown', 0, failedPapers.length,
+        `${failedPapers.length} paper(s) hit a rate limit — waiting ~50s, then retrying`);
+      await window.Util.sleep(50000);
+      const still = [];
+      for (let i = 0; i < failedPapers.length; i++) {
+        if (!(await processPaper(failedPapers[i], i, failedPapers.length))) still.push(failedPapers[i]);
+      }
+      failedPapers = still;
+    }
+
+    // NEVER present a rate-limited run as "0 citations".
+    if (!citations.length && failedPapers.length) {
+      throw new Error(
+        'OpenAlex rate-limited the citation lookups for every paper, so no results could be fetched. ' +
+        'Nothing was lost — wait 2–3 minutes and click “Run analysis” again.'
+      );
     }
 
     // Impact factors: use the uploaded JCR if present; otherwise, if enabled,
@@ -182,7 +209,8 @@
 
     const summary = computeSummary(citations, perPaper, skipped);
     return { citations, perPaper, skipped: skipped.map((p) => ({ id: p.id, title: p.title, reason: p.resolveStatus })),
-      summary, runAt: nowIso(), analyzedPaperCount: papers.length,
+      fetchFailed: failedPapers.map((p) => ({ id: p.id, title: p.canonicalTitle || p.title })),
+      summary, runAt: nowIso(), analyzedPaperCount: papers.length - failedPapers.length,
       impactIndexUsed: indexUsed, impactSource: indexUsed ? indexUsed.source : null };
   }
 
