@@ -50,7 +50,7 @@
     Store.restore();
     const p = Store.get();
     // mailto
-    const saved = localStorage.getItem('eb1a_mailto');
+    const saved = localStorage.getItem('icr_mailto');
     if (saved) AppConfig.mailto = saved;
     $('#mailtoInput').value = AppConfig.mailto;
 
@@ -83,7 +83,7 @@
   function wireTopBar() {
     $('#mailtoInput').addEventListener('change', (e) => {
       AppConfig.mailto = e.target.value.trim() || AppConfig.mailto;
-      localStorage.setItem('eb1a_mailto', AppConfig.mailto);
+      localStorage.setItem('icr_mailto', AppConfig.mailto);
       toast('Contact email set for API calls.');
     });
     $('#saveProjectBtn').addEventListener('click', () => { Store.saveToFile(); toast('Project downloaded.'); });
@@ -124,13 +124,13 @@
   /* ---------- step 1: import ---------- */
   function wireImport() {
     // Restore any saved personal proxy.
-    const savedProxy = localStorage.getItem('eb1a_scholar_proxy') || '';
+    const savedProxy = localStorage.getItem('icr_scholar_proxy') || '';
     if ($('#proxyInput')) $('#proxyInput').value = savedProxy;
     if ($('#profileUrlInput')) $('#profileUrlInput').value = Store.get().meta.scholarProfileUrl || '';
 
     $('#proxyInput').addEventListener('change', (e) => {
       const v = e.target.value.trim();
-      if (v) localStorage.setItem('eb1a_scholar_proxy', v); else localStorage.removeItem('eb1a_scholar_proxy');
+      if (v) localStorage.setItem('icr_scholar_proxy', v); else localStorage.removeItem('icr_scholar_proxy');
       toast(v ? 'Personal proxy saved.' : 'Personal proxy cleared.');
     });
 
@@ -541,20 +541,20 @@
     });
     // Semantic Scholar key + institutional proxy (persisted in localStorage).
     const s2 = $('#s2KeyInput'); if (s2) {
-      s2.value = localStorage.getItem('eb1a_s2_key') || '';
+      s2.value = localStorage.getItem('icr_s2_key') || '';
       AppConfig.s2ApiKey = s2.value;
       s2.addEventListener('change', (e) => {
         AppConfig.s2ApiKey = e.target.value.trim();
-        localStorage.setItem('eb1a_s2_key', AppConfig.s2ApiKey);
+        localStorage.setItem('icr_s2_key', AppConfig.s2ApiKey);
         toast(AppConfig.s2ApiKey ? 'Semantic Scholar key saved.' : 'Key cleared.');
       });
     }
     const px = $('#proxyPrefixInput'); if (px) {
-      px.value = localStorage.getItem('eb1a_inst_proxy') || '';
+      px.value = localStorage.getItem('icr_inst_proxy') || '';
       AppConfig.institutionalProxy = px.value;
       px.addEventListener('change', (e) => {
         AppConfig.institutionalProxy = e.target.value.trim();
-        localStorage.setItem('eb1a_inst_proxy', AppConfig.institutionalProxy);
+        localStorage.setItem('icr_inst_proxy', AppConfig.institutionalProxy);
         toast('Institutional proxy saved. Full-text links will use it.');
         refreshResults();
       });

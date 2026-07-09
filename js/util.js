@@ -6,7 +6,7 @@
 // A polite contact email is sent to OpenAlex/Crossref to enter their fast pool.
 // The user can override this in the UI; default is generic.
 const AppConfig = {
-  mailto: 'eb1a-citation-tool@example.com',
+  mailto: 'citation-report-tool@example.com',
   openAlexBase: 'https://api.openalex.org',
   crossrefBase: 'https://api.crossref.org',
   s2Base: 'https://api.semanticscholar.org/graph/v1',

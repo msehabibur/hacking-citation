@@ -5,8 +5,8 @@
  * decide whether two author-name strings refer to the same person, using a
  * conservative heuristic that is deliberately biased toward calling a match
  * (i.e. toward labelling a citation "dependent") when identity is uncertain.
- * That bias is intentional: the EB1A use-case requires that we NEVER over-count
- * independent citations. Over-calling "dependent" is the safe direction.
+ * That bias is intentional: citation-integrity analysis requires that we NEVER
+ * over-count independent citations. Over-calling "dependent" is the safe direction.
  *
  * User-defined alias groups always override the heuristic.
  */

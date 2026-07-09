@@ -1,9 +1,11 @@
-# EB1A Independent Citation Report
+# Independent Citation Report
 
 A **100% client-side** web app that builds an audited *independent-citation* report
-from a Google Scholar profile — designed as an evidence exhibit for an **EB1A**
-immigration filing. It runs entirely in the visitor's browser and can be hosted
-for free on **GitHub Pages**. No server, no database, no data leaves the machine.
+from a Google Scholar profile. Useful for CVs, tenure/promotion dossiers, grant
+applications, awards, or any case where you need to distinguish **independent**
+citations from self/collaborator citations. It runs entirely in the visitor's
+browser and can be hosted for free on **GitHub Pages**. No server, no database,
+no data leaves the machine.
 
 > **Independent citation** = a citing paper that shares **zero** authors with the
 > specific paper it cites. One shared author ⇒ *dependent*. If the citing paper's
@@ -24,7 +26,7 @@ Google Scholar has **no API**, blocks cross-origin browser requests (no CORS), a
 CAPTCHAs automated traffic. A purely static page can only reach it through a proxy:
 
 - **Out of the box** the app tries public CORS proxies (allorigins, corsproxy.io, …).
-  These work *sometimes* — fine for a quick look, **not dependable for a filing**.
+  These work *sometimes* — fine for a quick look, **not dependable for a formal report**.
 - **For reliability, deploy your own free proxy** (a Cloudflare Worker) and paste its
   URL into *Step 1 → “Scholar didn't load? → Personal proxy URL”*. It's stored only in
   the visitor's browser. One-time setup:
@@ -74,7 +76,7 @@ classification is re-derived from **OpenAlex / Crossref**, never from Scholar sn
    from OpenAlex (optionally augmented by Semantic Scholar), fetches each citing
    paper's full author list, and classifies each citation.
 7. **Results & export** — dashboard, filterable tables, and downloads:
-   **CSV**, multi-sheet **Excel**, and an attorney-ready **PDF** report.
+   **CSV**, multi-sheet **Excel**, and a presentation-ready **PDF** report.
 
 ### Classification rules (accuracy-first)
 - **Unverified** — citing author list could not be retrieved. Marked
@@ -116,7 +118,7 @@ and runs `serve.py`, which adds a **built-in Scholar proxy** so pasting a profil
 URL works reliably (it fetches from *your own* IP, which Google trusts):
 
 ```bash
-cd eb1a-citation-report
+cd hacking-citation
 ./start.command          # or double-click start.command in Finder
 # browser opens at http://localhost:8080/  ·  press Ctrl+C to stop
 ```
@@ -145,7 +147,7 @@ API pool — no key required.
    **`https://open-sci-tools.github.io/hacking-citation/`**.
 
 ```bash
-cd eb1a-citation-report
+cd hacking-citation
 git init && git add -A && git commit -m "Independent citation report tool"
 git branch -M main
 git remote add origin https://github.com/open-sci-tools/hacking-citation.git

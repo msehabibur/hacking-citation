@@ -111,7 +111,7 @@
   /** Optional user-configured proxy endpoint (e.g. a Cloudflare Worker).
    *  It must accept ?url=<encoded target> and return the raw HTML. */
   function customProxy() {
-    try { return localStorage.getItem('eb1a_scholar_proxy') || ''; } catch (e) { return ''; }
+    try { return localStorage.getItem('icr_scholar_proxy') || ''; } catch (e) { return ''; }
   }
 
   // Proxy builders, tried in order. A self-hosted proxy (if set) goes first

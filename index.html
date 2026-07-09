@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>EB1A Independent Citation Report</title>
-  <meta name="description" content="Build an audited independent-citation report from a Google Scholar profile for an EB1A immigration filing. Runs entirely in your browser." />
+  <title>Independent Citation Report</title>
+  <meta name="description" content="Build an audited independent-citation report from a Google Scholar profile — verified author lists, independence classification, and CSV/Excel/PDF export. Runs entirely in your browser." />
   <link rel="stylesheet" href="css/styles.css" />
   <!-- Client-side Excel + PDF generation (loaded from CDN; requires internet) -->
   <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
@@ -17,7 +17,7 @@
     <span class="logo">◈</span>
     <div>
       <h1>Independent Citation Report</h1>
-      <p class="sub">EB1A filing tool · runs entirely in your browser · no data leaves your machine</p>
+      <p class="sub">Independent-citation analysis · runs entirely in your browser · no data leaves your machine</p>
     </div>
   </div>
   <div class="top-actions">
@@ -66,7 +66,7 @@
         <p class="muted">Google Scholar has no public API and blocks automated access, so a static site must
         reach it through a proxy. Public proxies work sometimes; for <strong>reliable</strong> fetching, deploy
         the free 15-line personal proxy from the README and paste its URL here (stored only in this browser):</p>
-        <label class="mini block">Personal proxy URL (optional, recommended for filings)
+        <label class="mini block">Personal proxy URL (optional, recommended for reliable results)
           <input id="proxyInput" type="url" placeholder="https://your-worker.workers.dev" />
         </label>
         <hr />

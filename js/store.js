@@ -4,7 +4,7 @@
  */
 (function () {
   const { uid, nowIso, AppConfig } = window.Util;
-  const LS_KEY = 'eb1a_citation_project_v1';
+  const LS_KEY = 'icr_project_v1';
 
   function blankProject() {
     return {
