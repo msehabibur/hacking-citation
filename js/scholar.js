@@ -144,21 +144,22 @@
   }
 
   async function fetchHtml(targetUrl, onProgress = () => {}) {
-    let lastErr;
     const builders = proxyBuilders();
-    for (let i = 0; i < builders.length; i++) {
-      onProgress(`Trying proxy ${i + 1}/${builders.length}…`);
-      try {
-        const res = await fetchWithTimeout(builders[i](targetUrl), 12000);
-        if (!res.ok) { lastErr = new Error(`proxy HTTP ${res.status}`); continue; }
-        const html = await res.text();
-        if (/gsc_a_tr|gsc_prf_in/.test(html)) return html;
-        lastErr = new Error('proxy returned a blocked / CAPTCHA page');
-      } catch (e) {
-        lastErr = /abort/i.test(String(e && e.message)) ? new Error('proxy timed out') : e;
-      }
+    onProgress(`Fetching via ${builders.length} routes in parallel…`);
+    // Race all proxies at once; the first that returns real Scholar HTML wins.
+    // This is far faster and more reliable than trying them one-by-one.
+    const attempts = builders.map((make) => (async () => {
+      const res = await fetchWithTimeout(make(targetUrl), 15000);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const html = await res.text();
+      if (/gsc_a_tr|gsc_prf_in/.test(html)) return html;
+      throw new Error('blocked / CAPTCHA page');
+    })());
+    try {
+      return await Promise.any(attempts);
+    } catch (e) {
+      throw new Error('all proxies failed or were blocked by Google');
     }
-    throw lastErr || new Error('all proxies failed');
   }
 
   /**
