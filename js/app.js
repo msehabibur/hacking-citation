@@ -49,16 +49,13 @@
   function init() {
     Store.restore();
     const p = Store.get();
-    // mailto (OpenAlex/Crossref polite pool)
-    const saved = localStorage.getItem('icr_mailto');
-    if (saved) AppConfig.mailto = saved;
-    $('#mailtoInput').value = AppConfig.mailto;
-    // optional OpenAlex Premium api_key
-    const oaKey = localStorage.getItem('icr_openalex_key') || '';
-    AppConfig.openAlexApiKey = oaKey;
-    if ($('#openAlexKeyInput')) $('#openAlexKeyInput').value = oaKey;
+    // OpenAlex/Crossref polite pool: a fixed contact address is baked in so
+    // users don't need to configure anything.
+    AppConfig.mailto = localStorage.getItem('icr_mailto') || 'imd.habiburrahman@gmail.com';
+    AppConfig.openAlexApiKey = localStorage.getItem('icr_openalex_key') || '';
 
     wireTopBar();
+    wireFeedback();
     wireStepNav();
     wireImport();
     wireAuthor();
@@ -85,17 +82,6 @@
 
   /* ---------- top bar ---------- */
   function wireTopBar() {
-    $('#mailtoInput').addEventListener('change', (e) => {
-      AppConfig.mailto = e.target.value.trim() || AppConfig.mailto;
-      localStorage.setItem('icr_mailto', AppConfig.mailto);
-      toast('Contact email set — you are now in OpenAlex/Crossref\'s faster polite pool.');
-    });
-    if ($('#openAlexKeyInput')) $('#openAlexKeyInput').addEventListener('change', (e) => {
-      AppConfig.openAlexApiKey = e.target.value.trim();
-      if (AppConfig.openAlexApiKey) localStorage.setItem('icr_openalex_key', AppConfig.openAlexApiKey);
-      else localStorage.removeItem('icr_openalex_key');
-      toast(AppConfig.openAlexApiKey ? 'OpenAlex Premium key saved.' : 'OpenAlex key cleared.');
-    });
     $('#saveProjectBtn').addEventListener('click', () => { Store.saveToFile(); toast('Project downloaded.'); });
     $('#loadProjectInput').addEventListener('change', async (e) => {
       const f = e.target.files[0]; if (!f) return;
@@ -109,6 +95,80 @@
     });
     $('#resetBtn').addEventListener('click', () => {
       if (confirm('Reset and discard the current project?')) { Store.reset(); refreshAll(); setStep(1); toast('Reset.'); }
+    });
+  }
+
+  /* ---------- like & comment bar ---------- */
+  // Submissions are delivered to the maintainer's inbox via FormSubmit with a
+  // fixed subject prefix "[hacking-citation]" so a single Gmail filter can
+  // collect them under their own label. One like per email (per browser),
+  // and the sender's email is inside every message for de-duplication.
+  const FEEDBACK_ENDPOINT = 'https://formsubmit.co/imd.habiburrahman@gmail.com';
+
+  // Classic HTML form POST into a hidden iframe — exempt from CORS, so it works
+  // from any origin without preflight. Fire-and-forget (response unreadable).
+  function postViaHiddenForm(fields) {
+    return new Promise((resolve) => {
+      let frame = document.getElementById('fbFrame');
+      if (!frame) {
+        frame = document.createElement('iframe');
+        frame.name = 'fbFrame'; frame.id = 'fbFrame'; frame.style.display = 'none';
+        document.body.appendChild(frame);
+      }
+      const form = document.createElement('form');
+      form.action = FEEDBACK_ENDPOINT; form.method = 'POST';
+      form.target = 'fbFrame'; form.style.display = 'none';
+      for (const [k, v] of Object.entries(fields)) {
+        const inp = document.createElement('input');
+        inp.type = 'hidden'; inp.name = k; inp.value = v;
+        form.appendChild(inp);
+      }
+      document.body.appendChild(form);
+      form.submit();
+      setTimeout(() => { form.remove(); resolve(true); }, 1200);
+    });
+  }
+
+  function wireFeedback() {
+    const bar = $('#feedbackBar'); if (!bar) return;
+    const likedEmails = () => { try { return JSON.parse(localStorage.getItem('icr_likes') || '[]'); } catch (e) { return []; } };
+    // Restore liked state for this browser.
+    if (likedEmails().length) markLiked();
+
+    function markLiked() {
+      bar.classList.add('liked');
+      $('#fbLikeBtn').disabled = true;
+      $('#fbLikeBtn').textContent = '✓ Liked';
+      $('#fbStatus').textContent = 'Thanks for the support!';
+    }
+
+    $('#fbLikeBtn').addEventListener('click', async () => {
+      const name = $('#fbName').value.trim();
+      const email = $('#fbEmail').value.trim().toLowerCase();
+      const comment = $('#fbComment').value.trim();
+      if (!name) return toast('Please enter your name to like.');
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return toast('Please enter a valid email to like.');
+      if (likedEmails().includes(email)) { markLiked(); return toast('This email has already liked — thank you!'); }
+      const btn = $('#fbLikeBtn'); btn.disabled = true;
+      $('#fbStatus').textContent = 'Sending…';
+      try {
+        await postViaHiddenForm({
+          _subject: `[hacking-citation] 👍 Like from ${name}`,
+          _template: 'table',
+          _captcha: 'false',
+          name, email,
+          comment: comment || '(no comment)',
+          page: location.href,
+          date: new Date().toISOString(),
+        });
+        localStorage.setItem('icr_likes', JSON.stringify([...likedEmails(), email]));
+        markLiked();
+        toast('Thanks — your like was sent! 🎉');
+      } catch (err) {
+        btn.disabled = false;
+        $('#fbStatus').textContent = '';
+        toast('Could not send right now. Please try again later.');
+      }
     });
   }
 
