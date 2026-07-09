@@ -54,19 +54,10 @@
   <main class="content">
     <!-- STEP 1 -->
     <section class="panel" data-panel="1">
-      <h2>1 · Paste your Google Scholar profile link</h2>
-
-      <div class="card hero-input">
-        <label class="mini block big-label">Google Scholar profile URL
-          <input id="profileUrlInput" type="url" class="big-input"
-            placeholder="https://scholar.google.com/citations?user=vkAPzB0AAAAJ&hl=en" />
-        </label>
-        <button id="analyzeUrlBtn" class="btn primary big">Fetch publications →</button>
-        <div id="importStatus" class="status"></div>
-      </div>
+      <h2>1 · Import your Google Scholar profile</h2>
 
       <div class="card" id="pasteCard">
-        <h3>Blocked by Google? Copy &amp; paste your profile — takes 30 seconds, always works</h3>
+        <h3>Copy &amp; paste your profile — takes 30 seconds, always works</h3>
         <ol class="howto">
           <li><a id="openProfileLink" href="https://scholar.google.com" target="_blank" rel="noopener">Open your Scholar profile ↗</a>
               and click <strong>“Show more”</strong> at the bottom until all papers are loaded.</li>
@@ -75,23 +66,8 @@
         </ol>
         <div id="pasteBox" class="paste-box" contenteditable="true"
           data-hint="Click here, then press Cmd/Ctrl + V to paste your copied profile page…"></div>
+        <div id="importStatus" class="status"></div>
       </div>
-
-      <details class="card">
-        <summary>Advanced: personal proxy &amp; saved-file import</summary>
-        <p class="muted">Live fetching goes through relay routes that Google sometimes blocks. A personal
-        proxy (free Cloudflare Worker — see README) makes live fetching reliable; it's stored only in this browser:</p>
-        <label class="mini block">Personal proxy URL
-          <input id="proxyInput" type="url" placeholder="https://your-worker.workers.dev" />
-        </label>
-        <hr />
-        <p class="muted">Or import a saved copy of your profile page (<code>Ctrl/Cmd+S</code> on the profile):</p>
-        <label class="drop small" id="scholarDrop">
-          <input id="scholarFile" type="file" accept=".html,.htm,text/html" hidden />
-          <span>📄 Drop a saved Scholar <code>.html</code>, or click to choose</span>
-        </label>
-      </details>
-
     </section>
 
     <!-- STEP 2 -->

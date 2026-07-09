@@ -179,29 +179,8 @@
 
   /* ---------- step 1: import ---------- */
   function wireImport() {
-    // Restore any saved personal proxy.
-    const savedProxy = localStorage.getItem('icr_scholar_proxy') || '';
-    if ($('#proxyInput')) $('#proxyInput').value = savedProxy;
-    if ($('#profileUrlInput')) $('#profileUrlInput').value = Store.get().meta.scholarProfileUrl || '';
-
-    $('#proxyInput').addEventListener('change', (e) => {
-      const v = e.target.value.trim();
-      if (v) localStorage.setItem('icr_scholar_proxy', v); else localStorage.removeItem('icr_scholar_proxy');
-      toast(v ? 'Personal proxy saved.' : 'Personal proxy cleared.');
-    });
-
-    $('#analyzeUrlBtn').addEventListener('click', fetchFromUrl);
-    $('#profileUrlInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') fetchFromUrl(); });
-    $('#profileUrlInput').addEventListener('input', (e) => {
-      const url = e.target.value.trim();
-      Store.get().meta.scholarProfileUrl = url; Store.autosave();
-      // Keep the "open your profile" helper link pointed at the typed profile.
-      const a = $('#openProfileLink');
-      if (a && /scholar\.google\./.test(url)) a.href = url;
-    });
-
     // Copy & paste import: the clipboard carries the profile page's HTML, so
-    // this route works even when Google blocks all automated fetching.
+    // this route works even though Google blocks all automated fetching.
     const pb = $('#pasteBox');
     pb.addEventListener('paste', (e) => {
       e.preventDefault();
@@ -209,32 +188,9 @@
       const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
       handlePastedProfile(html, text);
     });
-
-    // Offline fallback: upload saved HTML.
-    setupDrop('#scholarDrop', '#scholarFile', handleScholarFile);
-    $('#scholarFile').addEventListener('change', (e) => { if (e.target.files[0]) handleScholarFile(e.target.files[0]); });
-  }
-
-  async function fetchFromUrl() {
-    const url = $('#profileUrlInput').value.trim();
-    if (!url) return toast('Paste your Google Scholar profile URL first.');
-    const btn = $('#analyzeUrlBtn'); btn.disabled = true;
-    status('#importStatus', 'Contacting Google Scholar…');
-    try {
-      Store.get().meta.scholarProfileUrl = url;
-      const parsed = await window.Scholar.fetchProfile(url, (msg) => status('#importStatus', msg));
-      ingestParsed(parsed);
-      status('#importStatus', `Imported ${parsed.papers.length} publications for “${parsed.profileName || 'this profile'}”.`, 'ok');
-    } catch (err) {
-      status('#importStatus', err.message, 'err');
-      // Point the user at the always-works route.
-      const card = $('#pasteCard');
-      if (card) {
-        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        const box = $('#pasteBox');
-        if (box) { box.classList.add('flash'); setTimeout(() => box.classList.remove('flash'), 4000); }
-      }
-    } finally { btn.disabled = false; }
+    // If a Scholar URL was saved earlier, point the helper link at it.
+    const savedUrl = Store.get().meta.scholarProfileUrl;
+    if (savedUrl && /scholar\.google\./.test(savedUrl)) $('#openProfileLink').href = savedUrl;
   }
 
   /** Import from pasted clipboard content (HTML flavor preferred, text fallback). */
@@ -340,19 +296,6 @@
         toast(`${newPapers.length} publications imported with verified author lists.`);
         setStep(3);
       }
-    } catch (err) { status('#importStatus', err.message, 'err'); }
-  }
-
-  async function handleScholarFile(file) {
-    status('#importStatus', 'Parsing saved Scholar page…');
-    try {
-      const text = await file.text();
-      const parsed = window.Scholar.parseProfileHtml(text);
-      if (!parsed.papers.length) throw new Error('No publications found in that file. Did you save the full profile page with all papers loaded?');
-      const urlInput = $('#profileUrlInput').value.trim();
-      Store.get().meta.scholarProfileUrl = urlInput || (parsed.scholarUserId ? `https://scholar.google.com/citations?user=${parsed.scholarUserId}` : '');
-      ingestParsed(parsed);
-      status('#importStatus', `Imported ${parsed.papers.length} papers for “${parsed.profileName}”.`, 'ok');
     } catch (err) { status('#importStatus', err.message, 'err'); }
   }
 
