@@ -103,31 +103,10 @@
   // fixed subject prefix "[hacking-citation]" so a single Gmail filter can
   // collect them under their own label. One like per email (per browser),
   // and the sender's email is inside every message for de-duplication.
-  const FEEDBACK_ENDPOINT = 'https://formsubmit.co/imd.habiburrahman@gmail.com';
-
-  // Classic HTML form POST into a hidden iframe — exempt from CORS, so it works
-  // from any origin without preflight. Fire-and-forget (response unreadable).
-  function postViaHiddenForm(fields) {
-    return new Promise((resolve) => {
-      let frame = document.getElementById('fbFrame');
-      if (!frame) {
-        frame = document.createElement('iframe');
-        frame.name = 'fbFrame'; frame.id = 'fbFrame'; frame.style.display = 'none';
-        document.body.appendChild(frame);
-      }
-      const form = document.createElement('form');
-      form.action = FEEDBACK_ENDPOINT; form.method = 'POST';
-      form.target = 'fbFrame'; form.style.display = 'none';
-      for (const [k, v] of Object.entries(fields)) {
-        const inp = document.createElement('input');
-        inp.type = 'hidden'; inp.name = k; inp.value = v;
-        form.appendChild(inp);
-      }
-      document.body.appendChild(form);
-      form.submit();
-      setTimeout(() => { form.remove(); resolve(true); }, 1200);
-    });
-  }
+  // Web3Forms: browser-native form delivery to the maintainer's inbox.
+  // The access key is public by design (it can only send mail to the owner).
+  const WEB3FORMS_KEY = 'acde1bdb-8454-4ed1-a671-506b6a4a6cc5';
+  const FEEDBACK_ENDPOINT = 'https://api.web3forms.com/submit';
 
   function wireFeedback() {
     const bar = $('#feedbackBar'); if (!bar) return;
@@ -152,22 +131,29 @@
       const btn = $('#fbLikeBtn'); btn.disabled = true;
       $('#fbStatus').textContent = 'Sending…';
       try {
-        await postViaHiddenForm({
-          _subject: `[hacking-citation] 👍 Like from ${name}`,
-          _template: 'table',
-          _captcha: 'false',
-          name, email,
-          comment: comment || '(no comment)',
-          page: location.href,
-          date: new Date().toISOString(),
+        const res = await fetch(FEEDBACK_ENDPOINT, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            access_key: WEB3FORMS_KEY,
+            subject: `[hacking-citation] 👍 Like from ${name}`,
+            from_name: name,
+            name, email,
+            comment: comment || '(no comment)',
+            page: location.href,
+            date: new Date().toISOString(),
+          }),
         });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.success !== true) throw new Error(data.message || 'delivery failed');
+        // Only mark liked once delivery is CONFIRMED by the service.
         localStorage.setItem('icr_likes', JSON.stringify([...likedEmails(), email]));
         markLiked();
-        toast('Thanks — your like was sent! 🎉');
+        toast('Thanks — your like was delivered! 🎉');
       } catch (err) {
         btn.disabled = false;
         $('#fbStatus').textContent = '';
-        toast('Could not send right now. Please try again later.');
+        toast('Could not send right now (' + err.message + '). Please try again in a minute.');
       }
     });
   }
