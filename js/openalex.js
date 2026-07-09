@@ -159,7 +159,9 @@
   async function searchAuthors(name, perPage = 10) {
     if (!name) return [];
     const url = `${AppConfig.openAlexBase}/authors?search=${encodeURIComponent(name)}&per-page=${perPage}&${mailtoParam()}`;
-    const res = await fetchJSON(url);
+    // bypassCircuit: user-clicked search — always attempt for real, but quick:
+    // cap backoff waits so the UI can fall back to Semantic Scholar fast.
+    const res = await fetchJSON(url, { retries: 1, bypassCircuit: true, quick: true });
     const results = (res && res.results) || [];
     return results.map((a) => ({
       openalexId: a.id,

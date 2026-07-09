@@ -155,7 +155,7 @@
     $('#authorSearchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') searchAuthorProfiles(); });
     $('#authorSearchResults').addEventListener('click', (e) => {
       const b = e.target.closest('[data-action="import-author"]'); if (!b) return;
-      importAuthorWorks(b.dataset.id, b.dataset.name);
+      importAuthorWorks(b.dataset.id, b.dataset.name, b.dataset.source || 'OpenAlex');
     });
 
     // Offline fallback: upload saved HTML.
@@ -183,42 +183,60 @@
     if (!q) return toast('Type your name first.');
     const box = $('#authorSearchResults');
     box.innerHTML = '<p class="muted">Searching OpenAlex…</p>';
-    try {
-      const matches = await window.OpenAlex.searchAuthors(q, 8);
-      if (!matches.length) { box.innerHTML = '<p class="muted">No profiles found — try another spelling of your name.</p>'; return; }
-      box.innerHTML = matches.map((a) => `
-        <div class="match">
-          <div>
-            <strong>${window.Util.escapeHtml(a.name)}</strong>
-            <div class="muted">${window.Util.escapeHtml(a.topInstitution || 'affiliation unknown')} ·
-              ${a.worksCount || 0} works · ${a.citedByCount || 0} citations
-              ${a.orcid ? '· ORCID ' + window.Util.escapeHtml(a.orcid.replace('https://orcid.org/', '')) : ''}</div>
-          </div>
-          <button class="btn primary" data-action="import-author"
-            data-id="${window.Util.escapeHtml(a.openalexId)}" data-name="${window.Util.escapeHtml(a.name)}">This is me — import</button>
-        </div>`).join('') +
-        '<p class="muted">Not sure which is you? Pick the one matching your affiliation and paper count. ' +
-        'If your papers are split across two profiles, import one, then search and import the other — they merge.</p>';
-    } catch (err) { box.innerHTML = `<p class="status err">${err.message}</p>`; }
+    let matches = [];
+    let source = 'OpenAlex';
+    let oaErr = null;
+    try { matches = await window.OpenAlex.searchAuthors(q, 8); }
+    catch (err) { oaErr = err; }
+    // Automatic fallback: OpenAlex throttled/empty → try Semantic Scholar.
+    if (!matches.length) {
+      box.innerHTML = `<p class="muted">${oaErr ? 'OpenAlex is rate-limited right now — trying Semantic Scholar instead…' : 'Nothing on OpenAlex — trying Semantic Scholar…'}</p>`;
+      try {
+        matches = await window.SemanticScholar.searchAuthors(q, 8);
+        source = 'Semantic Scholar';
+      } catch (e2) { /* both failed */ }
+    }
+    if (!matches.length) {
+      box.innerHTML = `<p class="status err">Both OpenAlex and Semantic Scholar are unavailable right now
+        (usually a temporary rate limit — wait a minute or two and search again${oaErr ? '; OpenAlex said: ' + window.Util.escapeHtml(oaErr.message) : ''}).</p>`;
+      return;
+    }
+    box.innerHTML = `<p class="muted">Profiles from <strong>${source}</strong>:</p>` + matches.map((a) => `
+      <div class="match">
+        <div>
+          <strong>${window.Util.escapeHtml(a.name)}</strong>
+          <div class="muted">${window.Util.escapeHtml(a.topInstitution || 'affiliation unknown')} ·
+            ${a.worksCount || 0} works · ${a.citedByCount || 0} citations
+            ${a.orcid ? '· ORCID ' + window.Util.escapeHtml(a.orcid.replace('https://orcid.org/', '')) : ''}</div>
+        </div>
+        <button class="btn primary" data-action="import-author" data-source="${source}"
+          data-id="${window.Util.escapeHtml(a.openalexId || a.s2Id)}" data-name="${window.Util.escapeHtml(a.name)}">This is me — import</button>
+      </div>`).join('') +
+      '<p class="muted">Not sure which is you? Pick the one matching your affiliation and paper count. ' +
+      'If your papers are split across two profiles, import one, then search and import the other — they merge.</p>';
   }
 
-  async function importAuthorWorks(authorId, authorName) {
-    status('#importStatus', 'Importing publications from OpenAlex…');
+  async function importAuthorWorks(authorId, authorName, source = 'OpenAlex') {
+    status('#importStatus', `Importing publications from ${source}…`);
     try {
-      const works = await window.OpenAlex.getAuthorWorks(authorId, (n, total) =>
-        status('#importStatus', `Importing publications from OpenAlex… ${n}/${total || '?'}`));
+      const works = source === 'Semantic Scholar'
+        ? await window.SemanticScholar.getAuthorPapers(authorId, (n) =>
+            status('#importStatus', `Importing publications from Semantic Scholar… ${n}`))
+        : await window.OpenAlex.getAuthorWorks(authorId, (n, total) =>
+            status('#importStatus', `Importing publications from OpenAlex… ${n}/${total || '?'}`));
       if (!works.length) throw new Error('No works found on that profile.');
       const p = Store.get();
       // Additive merge: skip works already imported (by OpenAlex id or DOI).
       const seen = new Set(p.papers.flatMap((x) => [x.openalexId, x.doi].filter(Boolean)));
-      const fresh = works.filter((w) => w && w.title && !seen.has(w.openalexId) && !(w.doi && seen.has(w.doi)));
+      const fresh = works.filter((w) => w && w.title
+        && !(w.openalexId && seen.has(w.openalexId)) && !(w.doi && seen.has(w.doi)));
       const newPapers = fresh.map((w) => ({
         id: uid('paper'),
         title: w.title, canonicalTitle: w.title, year: w.year,
-        venue: w.venue, issn_l: w.issn_l, issn: w.issn, publisher: w.publisher, type: w.type,
-        doi: w.doi, openalexId: w.openalexId,
-        authors: w.authors, authorsSource: 'OpenAlex', authorsVerified: (w.authors || []).length > 0,
-        resolveStatus: (w.authors || []).length ? 'resolved' : 'unresolved',
+        venue: w.venue, issn_l: w.issn_l || null, issn: w.issn || [], publisher: w.publisher || null, type: w.type,
+        doi: w.doi, openalexId: w.openalexId || null,
+        authors: w.authors, authorsSource: source, authorsVerified: (w.authors || []).length > 0,
+        resolveStatus: (w.authors || []).length && w.openalexId ? 'resolved' : 'pending',
         scholarAuthors: '', scholarCitedBy: w.citedByCount, scholarUrl: null,
         sourceUrl: w.sourceUrl || (w.doi ? `https://doi.org/${w.doi}` : null),
         candidates: [], include: true, manual: false,
@@ -226,18 +244,26 @@
       newPapers.sort((a, b) => (b.scholarCitedBy || 0) - (a.scholarCitedBy || 0));
       p.papers = p.papers.concat(newPapers);
       p.meta.authorConfirmedName = p.meta.authorConfirmedName || authorName || '';
-      p.meta.openalexAuthorId = authorId;
+      if (source === 'OpenAlex') p.meta.openalexAuthorId = authorId;
       p.meta.scholarImportedAt = nowIso();
       const variants = new Set(p.meta.authorNameVariants || []);
       window.Scholar.nameVariants(authorName).forEach((v) => variants.add(v));
       p.meta.authorNameVariants = [...variants];
-      Store.log('import', `Imported ${newPapers.length} works from OpenAlex profile ${authorId}`);
+      Store.log('import', `Imported ${newPapers.length} works from ${source} profile ${authorId}`);
       Store.autosave();
-      markStepDone(1); markStepDone(3);
+      markStepDone(1);
       refreshAll();
-      status('#importStatus', `Imported ${newPapers.length} publications for “${authorName}” — author lists already verified. Review them in step 3.`, 'ok');
-      toast(`${newPapers.length} publications imported with verified author lists.`);
-      setStep(3);
+      if (source === 'Semantic Scholar') {
+        status('#importStatus', `Imported ${newPapers.length} publications for “${authorName}” from Semantic Scholar. ` +
+          'They will be linked to OpenAlex (needed for citation analysis) by the resolve step — it runs automatically and retries once rate limits clear.', 'ok');
+        setStep(3);
+        await autoResolve(); // DOI → OpenAlex linking; retries handle throttling
+      } else {
+        markStepDone(3);
+        status('#importStatus', `Imported ${newPapers.length} publications for “${authorName}” — author lists already verified. Review them in step 3.`, 'ok');
+        toast(`${newPapers.length} publications imported with verified author lists.`);
+        setStep(3);
+      }
     } catch (err) { status('#importStatus', err.message, 'err'); }
   }
 

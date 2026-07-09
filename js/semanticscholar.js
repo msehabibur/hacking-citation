@@ -123,5 +123,43 @@
     return out;
   }
 
-  window.SemanticScholar = { getPaper, getCitingPapers, getCitationContexts, shapePaper };
+  /** Search author profiles by name (fallback source when OpenAlex is throttled). */
+  async function searchAuthors(name, limit = 8) {
+    if (!name) return [];
+    const url = `${AppConfig.s2Base}/author/search?query=${encodeURIComponent(name)}` +
+      `&fields=name,affiliations,paperCount,citationCount&limit=${limit}`;
+    // Keyless S2 shares a global pool that 429s in bursts — retry patiently.
+    const res = await fetchJSON(url, { retries: 5, headers: authHeaders() });
+    return ((res && res.data) || []).map((a) => ({
+      s2Id: a.authorId,
+      name: a.name,
+      topInstitution: (a.affiliations && a.affiliations[0]) || null,
+      worksCount: a.paperCount,
+      citedByCount: a.citationCount,
+    }));
+  }
+
+  /** Fetch all papers for an S2 author id (paged), shaped like works. */
+  async function getAuthorPapers(authorId, onProgress, maxPages = 20) {
+    if (!authorId) return [];
+    const out = [];
+    let offset = 0; const limit = 100;
+    for (let page = 0; page < maxPages; page++) {
+      const url = `${AppConfig.s2Base}/author/${encodeURIComponent(authorId)}/papers` +
+        `?fields=${PAPER_FIELDS}&offset=${offset}&limit=${limit}`;
+      let res;
+      try { res = await fetchJSON(url, { retries: 2, headers: authHeaders() }); }
+      catch (e) { break; }
+      if (!res) break;
+      const data = res.data || [];
+      for (const p of data) { const sp = shapePaper(p); if (sp) out.push(sp); }
+      if (onProgress) onProgress(out.length);
+      if (data.length < limit || res.next == null) break;
+      offset = res.next;
+      await sleep(AppConfig.s2ApiKey ? 350 : 1200);
+    }
+    return out;
+  }
+
+  window.SemanticScholar = { getPaper, getCitingPapers, getCitationContexts, searchAuthors, getAuthorPapers, shapePaper };
 })();

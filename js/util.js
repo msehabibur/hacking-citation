@@ -26,10 +26,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const OA_RE = /api\.openalex\.org/;
 const circuit = { oaConsec429: 0, oaCooldownUntil: 0 };
 
-async function fetchJSON(url, { retries = 5, headers = {} } = {}) {
+async function fetchJSON(url, { retries = 5, headers = {}, bypassCircuit = false, quick = false } = {}) {
   const isOA = OA_RE.test(url);
   const circuitErr = () => { const e = new Error('OpenAlex temporarily rate-limited (cooling down)'); e.__circuit = true; return e; };
-  if (isOA && Date.now() < circuit.oaCooldownUntil) throw circuitErr(); // fast-fail during cooldown
+  // User-initiated single calls set bypassCircuit so a button click always gets
+  // a real attempt; the fast-fail is only for bulk operations mid-throttle.
+  if (!bypassCircuit && isOA && Date.now() < circuit.oaCooldownUntil) throw circuitErr();
   let attempt = 0;
   let lastErr;
   while (attempt <= retries) {
@@ -41,11 +43,13 @@ async function fetchJSON(url, { retries = 5, headers = {} } = {}) {
           if (circuit.oaConsec429 >= 3) circuit.oaCooldownUntil = Date.now() + 45000; // 45s breaker
         }
         // Honor Retry-After when present; otherwise exponential backoff.
+        // quick mode (interactive clicks) caps the wait so the UI can fall back fast.
         const ra = parseInt(res.headers.get('Retry-After') || '', 10);
-        const wait = ra ? Math.min(ra * 1000, 30000) : Math.min(1500 * 2 ** attempt, 20000);
+        let wait = ra ? Math.min(ra * 1000, 30000) : Math.min(1500 * 2 ** attempt, 20000);
+        if (quick) wait = Math.min(wait, 2500);
         if (res.status === 429 && typeof window.__rateLimitNotify === 'function') window.__rateLimitNotify(wait);
         // If the breaker just tripped, stop retrying this call now (fail fast).
-        if (isOA && Date.now() < circuit.oaCooldownUntil) throw circuitErr();
+        if (!bypassCircuit && isOA && Date.now() < circuit.oaCooldownUntil) throw circuitErr();
         await sleep(wait);
         attempt++;
         continue;
