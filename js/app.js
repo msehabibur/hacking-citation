@@ -146,16 +146,22 @@
 
     $('#analyzeUrlBtn').addEventListener('click', fetchFromUrl);
     $('#profileUrlInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') fetchFromUrl(); });
-    $('#profileUrlInput').addEventListener('change', (e) => {
-      Store.get().meta.scholarProfileUrl = e.target.value.trim(); Store.autosave();
+    $('#profileUrlInput').addEventListener('input', (e) => {
+      const url = e.target.value.trim();
+      Store.get().meta.scholarProfileUrl = url; Store.autosave();
+      // Keep the "open your profile" helper link pointed at the typed profile.
+      const a = $('#openProfileLink');
+      if (a && /scholar\.google\./.test(url)) a.href = url;
     });
 
-    // Primary path: OpenAlex author search → import works (verified authors included).
-    $('#authorSearchBtn').addEventListener('click', searchAuthorProfiles);
-    $('#authorSearchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') searchAuthorProfiles(); });
-    $('#authorSearchResults').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-action="import-author"]'); if (!b) return;
-      importAuthorWorks(b.dataset.id, b.dataset.name, b.dataset.source || 'OpenAlex');
+    // Copy & paste import: the clipboard carries the profile page's HTML, so
+    // this route works even when Google blocks all automated fetching.
+    const pb = $('#pasteBox');
+    pb.addEventListener('paste', (e) => {
+      e.preventDefault();
+      const html = e.clipboardData ? e.clipboardData.getData('text/html') : '';
+      const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+      handlePastedProfile(html, text);
     });
 
     // Offline fallback: upload saved HTML.
@@ -175,7 +181,31 @@
       status('#importStatus', `Imported ${parsed.papers.length} publications for “${parsed.profileName || 'this profile'}”.`, 'ok');
     } catch (err) {
       status('#importStatus', err.message, 'err');
+      // Point the user at the always-works route.
+      const card = $('#pasteCard');
+      if (card) {
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const box = $('#pasteBox');
+        if (box) { box.classList.add('flash'); setTimeout(() => box.classList.remove('flash'), 4000); }
+      }
     } finally { btn.disabled = false; }
+  }
+
+  /** Import from pasted clipboard content (HTML flavor preferred, text fallback). */
+  function handlePastedProfile(html, text) {
+    try {
+      let parsed = null;
+      if (html && /gsc_a_tr/.test(html)) parsed = window.Scholar.parseProfileHtml(html);
+      if ((!parsed || !parsed.papers.length) && text) parsed = window.Scholar.parseProfileText(text);
+      if (!parsed || !parsed.papers.length) {
+        throw new Error('No publications found in the pasted content. On your Scholar profile, click ' +
+          '“Show more” until all papers are visible, then select all (Cmd/Ctrl+A), copy (Cmd/Ctrl+C), and paste here again.');
+      }
+      $('#pasteBox').innerHTML = '';
+      ingestParsed(parsed);
+      status('#importStatus', `Imported ${parsed.papers.length} publications from your pasted profile.`, 'ok');
+      toast(`${parsed.papers.length} publications imported.`);
+    } catch (err) { status('#importStatus', err.message, 'err'); }
   }
 
   async function searchAuthorProfiles() {

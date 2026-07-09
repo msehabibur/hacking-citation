@@ -59,6 +59,36 @@
     return { profileName, affiliation, scholarUserId, papers };
   }
 
+  /**
+   * Parse the PLAIN TEXT of a copied Scholar profile (fallback when the
+   * clipboard has no HTML flavor). Heuristic: rows are
+   * title / authors / venue-with-year, optionally followed by a cited-by
+   * number and a year column line.
+   */
+  function parseProfileText(text) {
+    const lines = String(text || '').split(/\r?\n/).map((s) => s.trim());
+    const junk = new Set(['', 'Title', 'Cited by', 'Year', 'Add', 'Follow', 'Show more',
+      'Get my own profile', 'Co-authors', 'Sort', 'Sort by citations', 'Sort by year',
+      'Sort by title', 'Public access', 'PUBLIC ACCESS', 'VIEW ALL', 'View all', 'Cited by']);
+    const isYear = (s) => /^(19|20)\d{2}$/.test(s);
+    const isNum = (s) => /^\d+$/.test(s);
+    const papers = [];
+    for (let i = 0; i < lines.length - 2; i++) {
+      const t = lines[i], a = lines[i + 1], v = lines[i + 2];
+      if (junk.has(t) || isNum(t) || isYear(t) || t.length < 8) continue;
+      if (junk.has(a) || !a || isNum(a)) continue;
+      const ym = v && v.match(/(19|20)\d{2}/);
+      if (!ym) continue;
+      let citedBy = 0, j = i + 3;
+      if (j < lines.length && isNum(lines[j]) && !isYear(lines[j])) { citedBy = parseInt(lines[j], 10); j++; }
+      if (j < lines.length && lines[j] === '*') j++;
+      if (j < lines.length && isYear(lines[j])) j++;
+      papers.push({ title: t, scholarAuthors: a, venueRaw: v, year: parseInt(ym[0], 10), citedBy, scholarUrl: null });
+      i = j - 1;
+    }
+    return { profileName: '', affiliation: '', scholarUserId: null, papers };
+  }
+
   /** Build plausible name variants for identity confirmation. */
   function nameVariants(fullName) {
     const variants = new Set();
@@ -116,19 +146,21 @@
 
   // Proxy builders, tried in order. A self-hosted proxy (if set) goes first
   // because it is the only reliable option; public proxies are best-effort.
+  // Each builder returns {url, headers} so routes can carry required headers.
   function proxyBuilders() {
     const list = [];
     const custom = customProxy();
-    if (custom) list.push((u) => custom + (custom.includes('?') ? '&' : '?') + 'url=' + encodeURIComponent(u));
+    if (custom) list.push((u) => ({ url: custom + (custom.includes('?') ? '&' : '?') + 'url=' + encodeURIComponent(u) }));
     // Same-origin local proxy: works automatically when the app is served by
     // serve.py (fetches from your own IP — most reliable). On github.io this
-    // path 404s and is skipped, falling through to the public proxies below.
-    list.push((u) => `/proxy?url=${encodeURIComponent(u)}`);
-    // Public CORS proxies (best-effort; frequently rate-limited or blocked).
-    list.push((u) => `https://proxy.cors.sh/${u}`);
-    list.push((u) => `https://api.codetabs.com/v1/proxy/?quest=${encodeURIComponent(u)}`);
-    list.push((u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`);
-    list.push((u) => `https://corsproxy.io/?url=${encodeURIComponent(u)}`);
+    // path 404s and is skipped, falling through to the public routes below.
+    list.push((u) => ({ url: `/proxy?url=${encodeURIComponent(u)}` }));
+    // Public routes (best-effort; Google blocks them intermittently).
+    list.push((u) => ({ url: `https://r.jina.ai/${u}`, headers: { 'X-Return-Format': 'html' } }));
+    list.push((u) => ({ url: `https://proxy.cors.sh/${u}` }));
+    list.push((u) => ({ url: `https://api.codetabs.com/v1/proxy/?quest=${encodeURIComponent(u)}` }));
+    list.push((u) => ({ url: `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}` }));
+    list.push((u) => ({ url: `https://corsproxy.io/?url=${encodeURIComponent(u)}` }));
     return list;
   }
 
@@ -136,10 +168,10 @@
     return `https://scholar.google.com/citations?user=${userId}&hl=en&cstart=${cstart}&pagesize=100`;
   }
 
-  async function fetchWithTimeout(url, ms) {
+  async function fetchWithTimeout(url, ms, headers) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), ms);
-    try { return await fetch(url, { signal: ctrl.signal }); }
+    try { return await fetch(url, { signal: ctrl.signal, headers: headers || {} }); }
     finally { clearTimeout(timer); }
   }
 
@@ -154,7 +186,8 @@
     }, 1000);
     // Race all proxies at once; the first that returns real Scholar HTML wins.
     const attempts = builders.map((make) => (async () => {
-      const res = await fetchWithTimeout(make(targetUrl), 10000);
+      const route = make(targetUrl);
+      const res = await fetchWithTimeout(route.url, 10000, route.headers);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const html = await res.text();
       if (/gsc_a_tr|gsc_prf_in/.test(html)) return html;
@@ -189,9 +222,9 @@
       catch (e) {
         if (page === 0) {
           throw new Error(
-            'Google Scholar blocked the fetch (' + (e && e.message) + '). ' +
-            'Use the recommended option above instead — search your name and import your ' +
-            'publications from OpenAlex. It needs no proxy and includes verified author lists.'
+            'Google Scholar blocked the live fetch (' + (e && e.message) + '). ' +
+            'No problem — use the copy & paste box below: open your profile, press ' +
+            'Cmd/Ctrl+A then Cmd/Ctrl+C, and paste it here. That route cannot be blocked.'
           );
         }
         break; // partial data from earlier pages is still usable
@@ -210,5 +243,5 @@
   // Backwards-compatible alias.
   const fetchViaProxy = fetchProfile;
 
-  window.Scholar = { parseProfileHtml, nameVariants, toProjectPapers, fetchProfile, fetchViaProxy, extractUserId, customProxy };
+  window.Scholar = { parseProfileHtml, parseProfileText, nameVariants, toProjectPapers, fetchProfile, fetchViaProxy, extractUserId, customProxy };
 })();

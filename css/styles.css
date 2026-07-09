@@ -87,6 +87,11 @@ input:focus { outline: 2px solid #cddcff; border-color: var(--accent); }
   color: var(--muted); cursor: pointer; background: #fbfcfe; }
 .drop.drag { border-color: var(--accent); background: #eff5ff; }
 .drop.small { padding: 16px; font-size: 13px; }
+.paste-box { min-height: 84px; max-height: 160px; overflow: auto; border: 2px dashed #c4cfe0;
+  border-radius: 10px; padding: 14px; background: #fbfcfe; color: var(--ink); font-size: 13px; }
+.paste-box:focus { outline: 2px solid #cddcff; border-color: var(--accent); }
+.paste-box:empty::before { content: attr(data-hint); color: var(--muted); pointer-events: none; }
+.paste-box.flash { border-color: var(--brand-2); background: #eefaf2; }
 .hero-input { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 .hero-input .big-label { width: 100%; font-size: 13px; color: var(--ink); font-weight: 600; }
 .big-input { width: 100%; font-size: 16px; padding: 12px 14px; }
