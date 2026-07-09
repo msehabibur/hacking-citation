@@ -206,6 +206,7 @@ table.data tr:hover td { background: #fafcff; }
 .rate-banner .cd { font-weight: 700; font-variant-numeric: tabular-nums; }
 
 .footer { max-width: 1280px; margin: 10px auto 40px; padding: 0 20px; color: var(--muted); font-size: 12px; }
+.footer .credit { color: var(--ink); font-size: 13px; }
 
 @media (max-width: 900px) {
   .layout { grid-template-columns: 1fr; }
