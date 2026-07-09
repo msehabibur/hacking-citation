@@ -145,11 +145,16 @@
 
   async function fetchHtml(targetUrl, onProgress = () => {}) {
     const builders = proxyBuilders();
-    onProgress(`Fetching via ${builders.length} routes in parallel…`);
+    // Live elapsed counter so a slow attempt never looks frozen.
+    let finished = false, secs = 0;
+    const timer = setInterval(() => {
+      if (finished) return;
+      secs++;
+      onProgress(`Contacting Google Scholar… ${secs}s (trying ${builders.length} routes; ~10s max)`);
+    }, 1000);
     // Race all proxies at once; the first that returns real Scholar HTML wins.
-    // This is far faster and more reliable than trying them one-by-one.
     const attempts = builders.map((make) => (async () => {
-      const res = await fetchWithTimeout(make(targetUrl), 15000);
+      const res = await fetchWithTimeout(make(targetUrl), 10000);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const html = await res.text();
       if (/gsc_a_tr|gsc_prf_in/.test(html)) return html;
@@ -159,6 +164,9 @@
       return await Promise.any(attempts);
     } catch (e) {
       throw new Error('all proxies failed or were blocked by Google');
+    } finally {
+      finished = true;
+      clearInterval(timer);
     }
   }
 
