@@ -167,11 +167,11 @@
       <h2>6 · Run the independence analysis</h2>
       <p class="muted">The app fetches every citing paper for each of your confirmed papers, retrieves each
       citing paper's full author list from OpenAlex, and classifies each citation.</p>
-      <label class="check"><input id="autoImpact" type="checkbox" checked /> Auto-detect a journal impact metric
-        from OpenAlex (2-yr mean citedness — a free CiteScore/JIF-like <strong>proxy</strong>, clearly labelled;
-        used only if you did not upload an official JCR file)</label>
-      <label class="check"><input id="useS2" type="checkbox" /> Also query Semantic Scholar for extra citing
-        papers (slower; keyless rate limits apply)</label>
+      <label class="check"><input id="autoImpact" type="checkbox" checked /><span>Auto-detect a journal impact
+        metric from OpenAlex — a free CiteScore/JIF-like proxy, clearly labelled as such (used only if you did
+        not upload an official JCR file)</span></label>
+      <label class="check"><input id="useS2" type="checkbox" /><span>Also query Semantic Scholar for extra citing
+        papers (slower; keyless rate limits apply)</span></label>
       <div class="card summary-preflight" id="preflight"></div>
       <button id="runBtn" class="btn primary big">▶ Run analysis</button>
       <div id="runProgress" class="progress-box" hidden>
