@@ -7,7 +7,11 @@
   const { AppConfig, fetchJSON, normalizeDoi } = window.Util;
 
   function mailtoParam() {
-    return `mailto=${encodeURIComponent(AppConfig.mailto || '')}`;
+    // mailto => OpenAlex "polite pool" (free, higher limits). api_key => OpenAlex
+    // Premium (paid) for even higher caps; appended only if the user set one.
+    let s = `mailto=${encodeURIComponent(AppConfig.mailto || '')}`;
+    if (AppConfig.openAlexApiKey) s += `&api_key=${encodeURIComponent(AppConfig.openAlexApiKey)}`;
+    return s;
   }
 
   // Only request the fields we use, to keep payloads small.

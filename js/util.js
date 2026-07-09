@@ -11,9 +11,10 @@ const AppConfig = {
   crossrefBase: 'https://api.crossref.org',
   s2Base: 'https://api.semanticscholar.org/graph/v1',
   maxConcurrent: 4,
+  openAlexApiKey: '',     // optional OpenAlex Premium api_key (from localStorage)
   s2ApiKey: '',           // optional Semantic Scholar API key (from localStorage)
   institutionalProxy: '', // optional EZproxy prefix for one-click full-text access
-  version: '1.1.0',
+  version: '1.2.0',
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

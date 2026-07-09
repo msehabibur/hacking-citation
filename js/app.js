@@ -49,10 +49,14 @@
   function init() {
     Store.restore();
     const p = Store.get();
-    // mailto
+    // mailto (OpenAlex/Crossref polite pool)
     const saved = localStorage.getItem('icr_mailto');
     if (saved) AppConfig.mailto = saved;
     $('#mailtoInput').value = AppConfig.mailto;
+    // optional OpenAlex Premium api_key
+    const oaKey = localStorage.getItem('icr_openalex_key') || '';
+    AppConfig.openAlexApiKey = oaKey;
+    if ($('#openAlexKeyInput')) $('#openAlexKeyInput').value = oaKey;
 
     wireTopBar();
     wireStepNav();
@@ -84,7 +88,13 @@
     $('#mailtoInput').addEventListener('change', (e) => {
       AppConfig.mailto = e.target.value.trim() || AppConfig.mailto;
       localStorage.setItem('icr_mailto', AppConfig.mailto);
-      toast('Contact email set for API calls.');
+      toast('Contact email set — you are now in OpenAlex/Crossref\'s faster polite pool.');
+    });
+    if ($('#openAlexKeyInput')) $('#openAlexKeyInput').addEventListener('change', (e) => {
+      AppConfig.openAlexApiKey = e.target.value.trim();
+      if (AppConfig.openAlexApiKey) localStorage.setItem('icr_openalex_key', AppConfig.openAlexApiKey);
+      else localStorage.removeItem('icr_openalex_key');
+      toast(AppConfig.openAlexApiKey ? 'OpenAlex Premium key saved.' : 'OpenAlex key cleared.');
     });
     $('#saveProjectBtn').addEventListener('click', () => { Store.saveToFile(); toast('Project downloaded.'); });
     $('#loadProjectInput').addEventListener('change', async (e) => {

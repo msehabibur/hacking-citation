@@ -23,8 +23,11 @@
     </div>
   </div>
   <div class="top-actions">
-    <label class="mini">Contact email for APIs
-      <input id="mailtoInput" type="email" placeholder="you@example.com" />
+    <label class="mini" title="Any email puts you in OpenAlex/Crossref's free 'polite pool' — faster and higher rate limits. Recommended.">Contact email <span class="hintdot">ⓘ</span>
+      <input id="mailtoInput" type="email" placeholder="you@example.com (free higher limits)" />
+    </label>
+    <label class="mini" title="Optional. Only for OpenAlex Premium subscribers — a paid API key that raises daily caps further. Leave blank otherwise; the email above is the free option.">OpenAlex API key <span class="hintdot">ⓘ</span>
+      <input id="openAlexKeyInput" type="text" placeholder="optional · Premium only" />
     </label>
     <button id="saveProjectBtn" class="btn ghost" title="Download project as JSON">Save project</button>
     <label class="btn ghost" title="Load a saved project JSON">Load project
