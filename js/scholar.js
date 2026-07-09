@@ -1,0 +1,205 @@
+/*
+ * scholar.js — Google Scholar profile ingestion.
+ *
+ * Because GitHub Pages is static and Google Scholar blocks cross-origin
+ * browser requests (no CORS) and serves CAPTCHAs to bots, the RELIABLE path is
+ * to parse a locally-saved copy of the profile page. We also offer an
+ * experimental CORS-proxy fetch that frequently fails — clearly labelled.
+ *
+ * Scholar is used ONLY to obtain the initial publication list (titles, years,
+ * Scholar cited-by counts). Author lists for the independence analysis are
+ * ALWAYS re-derived from OpenAlex/Crossref, never from Scholar snippets.
+ */
+(function () {
+  const { uid } = window.Util;
+
+  function parseYear(s) {
+    const m = String(s || '').match(/(19|20)\d{2}/);
+    return m ? parseInt(m[0], 10) : null;
+  }
+
+  /**
+   * Parse the HTML of a saved Google Scholar profile page.
+   * Returns { profileName, affiliation, scholarUserId, papers: [...] }.
+   */
+  function parseProfileHtml(html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+
+    const nameEl = doc.querySelector('#gsc_prf_in');
+    const profileName = nameEl ? nameEl.textContent.trim() : '';
+    const affEl = doc.querySelector('.gsc_prf_il');
+    const affiliation = affEl ? affEl.textContent.trim() : '';
+
+    let scholarUserId = null;
+    const canonical = doc.querySelector('link[rel="canonical"]');
+    const idMatch = (canonical && canonical.href || html).match(/[?&]user=([\w-]+)/);
+    if (idMatch) scholarUserId = idMatch[1];
+
+    const rows = Array.from(doc.querySelectorAll('.gsc_a_tr'));
+    const papers = rows.map((row) => {
+      const titleEl = row.querySelector('.gsc_a_at');
+      // Google Scholar uses `.gs_gray` for the author and venue lines.
+      const grays = row.querySelectorAll('.gs_gray');
+      const citedEl = row.querySelector('.gsc_a_ac');
+      const yearEl = row.querySelector('.gsc_a_h, .gsc_a_y span, .gsc_a_hc');
+
+      const title = titleEl ? titleEl.textContent.trim() : '';
+      const scholarAuthors = grays[0] ? grays[0].textContent.trim() : '';
+      const venueRaw = grays[1] ? grays[1].textContent.trim() : '';
+      const citedByTxt = citedEl ? citedEl.textContent.replace(/[^0-9]/g, '') : '';
+      const citedBy = citedByTxt ? parseInt(citedByTxt, 10) : 0;
+      const year = yearEl ? parseYear(yearEl.textContent) : parseYear(venueRaw);
+      let scholarUrl = null;
+      if (titleEl && titleEl.getAttribute('href')) {
+        scholarUrl = 'https://scholar.google.com' + titleEl.getAttribute('href');
+      }
+      return { title, scholarAuthors, venueRaw, year, citedBy, scholarUrl };
+    }).filter((p) => p.title);
+
+    return { profileName, affiliation, scholarUserId, papers };
+  }
+
+  /** Build plausible name variants for identity confirmation. */
+  function nameVariants(fullName) {
+    const variants = new Set();
+    const clean = (fullName || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return [];
+    variants.add(clean);
+    const parts = clean.split(' ').filter(Boolean);
+    if (parts.length >= 2) {
+      const last = parts[parts.length - 1];
+      const firsts = parts.slice(0, -1);
+      const initials = firsts.map((p) => p[0].toUpperCase());
+      variants.add(`${initials.join('')} ${last}`);              // "AB Last"
+      variants.add(`${initials.join('. ')}. ${last}`);           // "A. B. Last"
+      variants.add(`${firsts[0]} ${last}`);                       // "First Last"
+      variants.add(`${firsts[0][0].toUpperCase()} ${last}`);      // "F Last"
+      variants.add(`${last}, ${firsts.join(' ')}`);               // "Last, First"
+      variants.add(`${last} ${initials.join('')}`);               // "Last AB"
+    }
+    return [...variants];
+  }
+
+  /** Turn parsed papers into project paper objects. */
+  function toProjectPapers(parsed) {
+    return parsed.papers.map((p) => ({
+      id: uid('paper'),
+      title: p.title,
+      year: p.year,
+      venue: p.venueRaw,
+      scholarAuthors: p.scholarAuthors,
+      scholarCitedBy: p.citedBy,
+      scholarUrl: p.scholarUrl,
+      doi: null,
+      openalexId: null,
+      authors: [],          // filled by resolver from OpenAlex/Crossref
+      authorsSource: null,
+      authorsVerified: false,
+      resolveStatus: 'pending',
+      candidates: [],
+      include: true,
+      manual: false,
+    }));
+  }
+
+  /** Extract the Scholar user id from any profile URL form. */
+  function extractUserId(url) {
+    const m = String(url || '').match(/[?&#]user=([\w-]+)/);
+    return m ? m[1] : null;
+  }
+
+  /** Optional user-configured proxy endpoint (e.g. a Cloudflare Worker).
+   *  It must accept ?url=<encoded target> and return the raw HTML. */
+  function customProxy() {
+    try { return localStorage.getItem('eb1a_scholar_proxy') || ''; } catch (e) { return ''; }
+  }
+
+  // Proxy builders, tried in order. A self-hosted proxy (if set) goes first
+  // because it is the only reliable option; public proxies are best-effort.
+  function proxyBuilders() {
+    const list = [];
+    const custom = customProxy();
+    if (custom) list.push((u) => custom + (custom.includes('?') ? '&' : '?') + 'url=' + encodeURIComponent(u));
+    // Same-origin local proxy: works automatically when the app is served by
+    // serve.py (fetches from your own IP — most reliable). On github.io this
+    // path 404s and is skipped, falling through to the public proxies below.
+    list.push((u) => `/proxy?url=${encodeURIComponent(u)}`);
+    // Public CORS proxies (best-effort; frequently rate-limited or blocked).
+    list.push((u) => `https://proxy.cors.sh/${u}`);
+    list.push((u) => `https://api.codetabs.com/v1/proxy/?quest=${encodeURIComponent(u)}`);
+    list.push((u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`);
+    list.push((u) => `https://corsproxy.io/?url=${encodeURIComponent(u)}`);
+    return list;
+  }
+
+  function pageUrl(userId, cstart) {
+    return `https://scholar.google.com/citations?user=${userId}&hl=en&cstart=${cstart}&pagesize=100`;
+  }
+
+  async function fetchWithTimeout(url, ms) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), ms);
+    try { return await fetch(url, { signal: ctrl.signal }); }
+    finally { clearTimeout(timer); }
+  }
+
+  async function fetchHtml(targetUrl, onProgress = () => {}) {
+    let lastErr;
+    const builders = proxyBuilders();
+    for (let i = 0; i < builders.length; i++) {
+      onProgress(`Trying proxy ${i + 1}/${builders.length}…`);
+      try {
+        const res = await fetchWithTimeout(builders[i](targetUrl), 12000);
+        if (!res.ok) { lastErr = new Error(`proxy HTTP ${res.status}`); continue; }
+        const html = await res.text();
+        if (/gsc_a_tr|gsc_prf_in/.test(html)) return html;
+        lastErr = new Error('proxy returned a blocked / CAPTCHA page');
+      } catch (e) {
+        lastErr = /abort/i.test(String(e && e.message)) ? new Error('proxy timed out') : e;
+      }
+    }
+    throw lastErr || new Error('all proxies failed');
+  }
+
+  /**
+   * Fetch a full Scholar profile from just its URL, paginating through all
+   * publications. Best-effort on a static host (Google may block); throws a
+   * clear error if no proxy can retrieve the data.
+   * @param {(msg:string)=>void} onProgress
+   */
+  async function fetchProfile(profileUrl, onProgress = () => {}) {
+    const userId = extractUserId(profileUrl);
+    if (!userId) throw new Error('That does not look like a Scholar profile URL. It should contain "user=…".');
+
+    let merged = null;
+    let cstart = 0;
+    for (let page = 0; page < 12; page++) {
+      onProgress(`Fetching publications ${cstart + 1}–${cstart + 100}…`);
+      let html;
+      try { html = await fetchHtml(pageUrl(userId, cstart), onProgress); }
+      catch (e) {
+        if (page === 0) {
+          throw new Error(
+            'Could not fetch this profile from a static page. Google Scholar blocks automated ' +
+            'access (reason: ' + (e && e.message) + '). Set up a free personal proxy (see README → ' +
+            '“Reliable Scholar fetching”) and paste its URL in Settings, then try again.'
+          );
+        }
+        break; // partial data from earlier pages is still usable
+      }
+      const parsed = parseProfileHtml(html);
+      if (!merged) merged = parsed;
+      else merged.papers = merged.papers.concat(parsed.papers);
+      if (parsed.papers.length < 100) break; // last page
+      cstart += 100;
+    }
+    if (!merged || !merged.papers.length) throw new Error('No publications were found for that profile.');
+    merged.scholarUserId = merged.scholarUserId || userId;
+    return merged;
+  }
+
+  // Backwards-compatible alias.
+  const fetchViaProxy = fetchProfile;
+
+  window.Scholar = { parseProfileHtml, nameVariants, toProjectPapers, fetchProfile, fetchViaProxy, extractUserId, customProxy };
+})();

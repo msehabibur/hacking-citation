@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EB1A Independent Citation Report</title>
+  <meta name="description" content="Build an audited independent-citation report from a Google Scholar profile for an EB1A immigration filing. Runs entirely in your browser." />
+  <link rel="stylesheet" href="css/styles.css" />
+  <!-- Client-side Excel + PDF generation (loaded from CDN; requires internet) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">◈</span>
+    <div>
+      <h1>Independent Citation Report</h1>
+      <p class="sub">EB1A filing tool · runs entirely in your browser · no data leaves your machine</p>
+    </div>
+  </div>
+  <div class="top-actions">
+    <label class="mini">Contact email for APIs
+      <input id="mailtoInput" type="email" placeholder="you@example.com" />
+    </label>
+    <button id="saveProjectBtn" class="btn ghost" title="Download project as JSON">Save project</button>
+    <label class="btn ghost" title="Load a saved project JSON">Load project
+      <input id="loadProjectInput" type="file" accept="application/json" hidden />
+    </label>
+    <button id="resetBtn" class="btn ghost danger">Reset</button>
+  </div>
+</header>
+
+<div class="layout">
+  <nav class="steps" id="stepNav">
+    <button class="step" data-step="1"><span class="n">1</span> Import from Scholar</button>
+    <button class="step" data-step="2"><span class="n">2</span> Confirm author</button>
+    <button class="step" data-step="3"><span class="n">3</span> Review papers</button>
+    <button class="step" data-step="4"><span class="n">4</span> Coauthors &amp; aliases</button>
+    <button class="step" data-step="5"><span class="n">5</span> Impact factors</button>
+    <button class="step" data-step="6"><span class="n">6</span> Run analysis</button>
+    <button class="step" data-step="7"><span class="n">7</span> Results &amp; export</button>
+  </nav>
+
+  <main class="content">
+    <!-- STEP 1 -->
+    <section class="panel" data-panel="1">
+      <h2>1 · Paste your Google Scholar profile link</h2>
+      <div class="card hero-input">
+        <label class="mini block big-label">Google Scholar profile URL
+          <input id="profileUrlInput" type="url" class="big-input"
+            placeholder="https://scholar.google.com/citations?user=vkAPzB0AAAAJ&hl=en" />
+        </label>
+        <button id="analyzeUrlBtn" class="btn primary big">Fetch publications →</button>
+        <div id="importStatus" class="status"></div>
+      </div>
+
+      <div class="note">
+        The app pulls your publication list straight from the link, then verifies every author list from
+        OpenAlex/Crossref. Nothing is uploaded — everything runs in your browser.
+      </div>
+
+      <details class="card">
+        <summary>Scholar didn't load? (reliability &amp; advanced options)</summary>
+        <p class="muted">Google Scholar has no public API and blocks automated access, so a static site must
+        reach it through a proxy. Public proxies work sometimes; for <strong>reliable</strong> fetching, deploy
+        the free 15-line personal proxy from the README and paste its URL here (stored only in this browser):</p>
+        <label class="mini block">Personal proxy URL (optional, recommended for filings)
+          <input id="proxyInput" type="url" placeholder="https://your-worker.workers.dev" />
+        </label>
+        <hr />
+        <p class="muted">Last-resort offline fallback — upload a saved copy of your profile page
+        (<code>Ctrl/Cmd+S</code> after clicking “Show more” until all papers load):</p>
+        <label class="drop small" id="scholarDrop">
+          <input id="scholarFile" type="file" accept=".html,.htm,text/html" hidden />
+          <span>📄 Drop a saved Scholar <code>.html</code>, or click to choose</span>
+        </label>
+      </details>
+    </section>
+
+    <!-- STEP 2 -->
+    <section class="panel" data-panel="2" hidden>
+      <h2>2 · Confirm the author identity</h2>
+      <p class="muted">Confirm your name and the name variants that should be treated as “you”.
+      These variants are used to recognize your own papers and coauthorships.</p>
+      <div class="card">
+        <label class="mini block">Confirmed full name
+          <input id="authorName" type="text" placeholder="Firstname Lastname" />
+        </label>
+        <div id="variantList" class="chips"></div>
+        <div class="row">
+          <input id="newVariant" type="text" placeholder="Add another form, e.g. 'A Lastname'" />
+          <button id="addVariantBtn" class="btn">Add variant</button>
+        </div>
+      </div>
+      <div class="card">
+        <h3>OpenAlex author matches <span class="muted">(optional cross-check)</span></h3>
+        <button id="findAuthorsBtn" class="btn ghost">Search OpenAlex for this name</button>
+        <div id="authorMatches" class="matches"></div>
+      </div>
+      <div class="actions"><button class="btn primary next" data-goto="3">Continue to papers →</button></div>
+    </section>
+
+    <!-- STEP 3 -->
+    <section class="panel" data-panel="3" hidden>
+      <h2>3 · Review your papers</h2>
+      <p class="muted">Each paper is resolved against OpenAlex/Crossref to obtain a <strong>verified author
+      list</strong>. Untick papers that are not yours, fix ambiguous matches, and add anything missing.</p>
+      <div class="toolbar">
+        <button id="resolveBtn" class="btn primary">Resolve all author lists</button>
+        <span id="resolveProgress" class="muted"></span>
+        <span class="spacer"></span>
+        <button id="addManualBtn" class="btn ghost">+ Add missing paper</button>
+      </div>
+      <div class="bar" id="resolveBarWrap" style="display:none;margin-bottom:12px"><div id="resolveBar" class="bar-fill"></div></div>
+      <div id="paperList" class="paper-list"></div>
+      <div class="actions"><button class="btn primary next" data-goto="4">Continue to coauthors →</button></div>
+    </section>
+
+    <!-- STEP 4 -->
+    <section class="panel" data-panel="4" hidden>
+      <h2>4 · Coauthors &amp; aliases</h2>
+      <p class="muted">Names below were pooled from your papers' verified author lists. Merge variants of the
+      same person into one alias group (for example an initial form and a full-name form of the same coauthor).
+      Aliases make the independence check stricter and more accurate.</p>
+      <div class="toolbar">
+        <button id="autoClusterBtn" class="btn ghost">Auto-suggest merges</button>
+        <button id="newAliasBtn" class="btn ghost">+ New alias group</button>
+      </div>
+      <div class="split">
+        <div>
+          <h3>Detected coauthor names</h3>
+          <div id="coauthorPool" class="pool"></div>
+        </div>
+        <div>
+          <h3>Alias groups (same person)</h3>
+          <div id="aliasGroups" class="alias-groups"></div>
+        </div>
+      </div>
+      <div class="actions"><button class="btn primary next" data-goto="5">Continue to impact factors →</button></div>
+    </section>
+
+    <!-- STEP 5 -->
+    <section class="panel" data-panel="5" hidden>
+      <h2>5 · Journal Impact metrics</h2>
+      <div class="note ok-note">
+        <strong>Nothing to do here — this is automatic.</strong> When you run the analysis, the app fetches a
+        journal impact metric for <em>every</em> citing journal from OpenAlex (its <em>2-year mean citedness</em>,
+        a free CiteScore/JIF-like measure). After analysis, the exact value fetched for each journal is listed
+        below and in the “By journal / IF” results tab. Values are clearly labelled as an <strong>OpenAlex
+        proxy</strong> — not the official Clarivate JIF, which is proprietary and cannot be fetched for free.
+      </div>
+      <p class="muted">Fetched impact metric per journal (populates after you run the analysis in step 6):</p>
+      <div id="ifJournalPreview" class="table-wrap"><p class="muted" style="padding:10px">No data yet — run the analysis first.</p></div>
+
+      <details class="card">
+        <summary>Optional: upload official JCR values instead of the proxy</summary>
+        <p class="muted">If you have an official <strong>Journal Citation Reports</strong> export (or any table with
+        journal name, ISSN, and a metric), upload it to override the proxy with exact JIF values. Unmatched
+        journals stay “Unknown”.</p>
+        <label class="drop small" id="ifDrop">
+          <input id="ifFile" type="file" accept=".csv,.xlsx,.xls" hidden />
+          <span>📊 Drop a JCR / metrics <code>.csv</code> or <code>.xlsx</code>, or click to choose</span>
+        </label>
+        <label class="mini block">Source label (shown in the report)
+          <input id="ifSource" type="text" placeholder="e.g. Clarivate JCR 2023 (JIF)" />
+        </label>
+        <div id="ifStatus" class="status"></div>
+      </details>
+      <div class="actions"><button class="btn primary next" data-goto="6">Continue to analysis →</button></div>
+    </section>
+
+    <!-- STEP 6 -->
+    <section class="panel" data-panel="6" hidden>
+      <h2>6 · Run the independence analysis</h2>
+      <p class="muted">The app fetches every citing paper for each of your confirmed papers, retrieves each
+      citing paper's full author list from OpenAlex, and classifies each citation.</p>
+      <label class="check"><input id="autoImpact" type="checkbox" checked /> Auto-detect a journal impact metric
+        from OpenAlex (2-yr mean citedness — a free CiteScore/JIF-like <strong>proxy</strong>, clearly labelled;
+        used only if you did not upload an official JCR file)</label>
+      <label class="check"><input id="useS2" type="checkbox" /> Also query Semantic Scholar for extra citing
+        papers (slower; keyless rate limits apply)</label>
+      <div class="card summary-preflight" id="preflight"></div>
+      <button id="runBtn" class="btn primary big">▶ Run analysis</button>
+      <div id="runProgress" class="progress-box" hidden>
+        <div class="bar"><div id="runBar" class="bar-fill"></div></div>
+        <div id="runLabel" class="muted"></div>
+      </div>
+    </section>
+
+    <!-- STEP 7 -->
+    <section class="panel" data-panel="7" hidden>
+      <h2>7 · Results</h2>
+      <div class="export-row">
+        <button id="dlCsv" class="btn">⬇ CSV</button>
+        <button id="dlXlsx" class="btn">⬇ Excel (multi-sheet)</button>
+        <button id="dlPdf" class="btn primary">⬇ PDF report</button>
+        <span class="spacer"></span>
+        <button id="reanalyzeBtn" class="btn ghost">↻ Re-run analysis</button>
+        <button id="reclassifyBtn" class="btn ghost">↻ Reclassify (after edits, no refetch)</button>
+      </div>
+      <div id="dashboard"></div>
+
+      <details class="card" id="contextControls">
+        <summary><strong>Citation context &amp; notability</strong> — show the sentence(s) that cite each paper and whether it was <em>built upon</em> vs. just mentioned</summary>
+        <p class="muted">Uses Semantic Scholar to fetch the citing sentence(s), citation intent (background / methodology / result),
+        and its “influential citation” flag. A free API key makes this reliable on large profiles.</p>
+        <label class="mini block">Semantic Scholar API key (free — <a href="https://www.semanticscholar.org/product/api" target="_blank" rel="noopener">get one here</a>)
+          <input id="s2KeyInput" type="text" placeholder="paste key (optional but recommended)" />
+        </label>
+        <label class="mini block">Institutional full-text proxy prefix (optional, e.g. LBNL EZproxy) — used to build one-click “read full text” links
+          <input id="proxyPrefixInput" type="url" placeholder="https://login-ezproxy.lbl.gov/login?url=" />
+        </label>
+        <button id="fetchContextsBtn" class="btn primary">Fetch citation sentences &amp; notability</button>
+        <span id="contextProgress" class="muted"></span>
+      </details>
+
+      <div class="tabs" id="resultTabs">
+        <button class="tab active" data-tab="all">All citations</button>
+        <button class="tab" data-tab="independent">Independent</button>
+        <button class="tab" data-tab="dependent">Dependent</button>
+        <button class="tab" data-tab="unverified">Unverified</button>
+        <button class="tab" data-tab="contexts">Citation contexts</button>
+        <button class="tab" data-tab="papers">By paper</button>
+        <button class="tab" data-tab="impact">By journal / IF</button>
+      </div>
+      <div class="table-filter">
+        <input id="tableSearch" type="search" placeholder="Filter table (title, author, venue, DOI)…" />
+      </div>
+      <div id="resultTable" class="table-wrap"></div>
+    </section>
+  </main>
+</div>
+
+<div id="rateBanner" class="rate-banner" hidden></div>
+<div id="toast" class="toast" hidden></div>
+
+<footer class="footer">
+  <p>All processing happens locally in your browser. Data sources: OpenAlex, Crossref, Semantic Scholar
+  (author lists &amp; citing works), and your uploaded Google Scholar page &amp; journal metrics.
+  This tool assists preparation of an evidence exhibit; it is not legal advice.</p>
+</footer>
+
+<!-- Modules (order matters: dependencies first) -->
+<script src="js/util.js"></script>
+<script src="js/names.js"></script>
+<script src="js/openalex.js"></script>
+<script src="js/crossref.js"></script>
+<script src="js/semanticscholar.js"></script>
+<script src="js/scholar.js"></script>
+<script src="js/resolver.js"></script>
+<script src="js/independence.js"></script>
+<script src="js/impact.js"></script>
+<script src="js/contexts.js"></script>
+<script src="js/exports.js"></script>
+<script src="js/store.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
