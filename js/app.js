@@ -7,6 +7,17 @@
   const Store = window.Store;
   const { uid, AppConfig, nowIso } = window.Util;
 
+  /* ---------- anonymous usage events (GoatCounter) ---------- */
+  // Counts milestones only — no personal data, no cookies. Fails silently if
+  // the analytics script is blocked or absent.
+  function track(path) {
+    try {
+      if (window.goatcounter && window.goatcounter.count) {
+        window.goatcounter.count({ path, title: path, event: true });
+      }
+    } catch (e) { /* never interfere with the app */ }
+  }
+
   /* ---------- rate-limit banner with live countdown ---------- */
   const rl = { retryAt: 0, last: 0, count: 0, firstAt: 0, timer: null };
   window.__rateLimitNotify = (waitMs) => {
@@ -148,6 +159,7 @@
         if (!res.ok || data.success !== true) throw new Error(data.message || 'delivery failed');
         // Only mark liked once delivery is CONFIRMED by the service.
         localStorage.setItem('icr_likes', JSON.stringify([...likedEmails(), email]));
+        track('like-submitted');
         markLiked();
         toast('Thanks — your like was delivered! 🎉');
       } catch (err) {
@@ -205,6 +217,7 @@
       }
       $('#pasteBox').innerHTML = '';
       ingestParsed(parsed);
+      track('profile-imported');
       status('#importStatus', `Imported ${parsed.papers.length} publications from your pasted profile.`, 'ok');
       toast(`${parsed.papers.length} publications imported.`);
     } catch (err) { status('#importStatus', err.message, 'err'); }
@@ -647,6 +660,7 @@
         setBar(100, `Done: ${result.summary.totalCitations} citations, ${result.summary.totalIndependent} independent.`);
         toast('Analysis complete.');
       }
+      track('analysis-completed');
       markStepDone(6);
       refreshResults();
       setStep(7);
@@ -659,9 +673,9 @@
   /* ---------- step 7: results ---------- */
   let currentTab = 'all';
   function wireResults() {
-    $('#dlCsv').addEventListener('click', () => window.Exports.exportCsv(Store.get()));
-    $('#dlXlsx').addEventListener('click', () => window.Exports.exportExcel(Store.get()));
-    $('#dlPdf').addEventListener('click', () => window.Exports.exportPdf(Store.get()));
+    $('#dlCsv').addEventListener('click', () => { track('download-csv'); window.Exports.exportCsv(Store.get()); });
+    $('#dlXlsx').addEventListener('click', () => { track('download-excel'); window.Exports.exportExcel(Store.get()); });
+    $('#dlPdf').addEventListener('click', () => { track('download-pdf'); window.Exports.exportPdf(Store.get()); });
     $('#reanalyzeBtn').addEventListener('click', () => { setStep(6); });
     $('#reclassifyBtn').addEventListener('click', () => {
       const p = Store.get();
