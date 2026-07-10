@@ -1,5 +1,7 @@
 # Independent Citation Report
 
+**▶ 30-second demo:** [assets/demo.mp4](assets/demo.mp4)
+
 A **100% client-side** web app that builds an audited *independent-citation* report
 from a Google Scholar profile. Useful for CVs, tenure/promotion dossiers, grant
 applications, awards, or any case where you need to distinguish **independent**
