@@ -5,6 +5,7 @@
 \usepackage[margin=1in]{geometry}
 \usepackage{booktabs}
 \usepackage{array}
+\usepackage{graphicx}
 \usepackage[hidelinks]{hyperref}
 \usepackage{parskip}
 
@@ -52,15 +53,29 @@ Independent Citation Report automates this audit while keeping the accuracy cons
 
 The application is a static, dependency-light web page (vanilla JavaScript, no build step) that runs entirely in the user's browser; it is hosted on GitHub Pages and can also be served locally by an included Python script. There is no backend and no user account: bibliographic lookups are made directly from the browser to the public CORS-enabled APIs of OpenAlex (primary), Crossref (fallback), and Semantic Scholar (secondary and citation contexts). Analysis state is held in memory with best-effort autosave to \texttt{localStorage}, and projects can be exported and re-imported as JSON.
 
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{fig1_workflow.png}
+\caption{Analysis workflow. The Google Scholar profile supplies only the initial publication list; author lists for both the user's papers and every citing work are retrieved from open bibliographic APIs, and each citation is classified with a conservative name matcher before export to an audited report.}
+\label{fig:workflow}
+\end{figure}
+
 \subsection{Functionality}
 
-The workflow has seven steps. (1) The user imports their publication list from Google Scholar. Because Scholar has no API and blocks automated access, the primary route is a copy-and-paste import: the user selects their profile page and pastes it into the tool, which parses the clipboard's HTML flavor locally. Scholar data is used only for the initial paper list; author lists are never taken from Scholar snippets. (2) The user confirms their identity and name variants. (3) Each paper is resolved against OpenAlex/Crossref to obtain a verified full author list, DOI, venue, and ISSN; ambiguous matches are presented for manual resolution, and missing papers can be added by DOI. (4) Coauthors pooled from the verified author lists are de-duplicated by OpenAlex author identifier, and the user can merge remaining name variants into alias groups. (5) Optionally, the user uploads an official journal-metrics table (e.g.\ a Journal Citation Reports export); otherwise the tool fetches OpenAlex's two-year mean citedness for every citing journal and labels it explicitly as a proxy rather than an official impact factor. (6) For every confirmed paper the tool retrieves all citing works and their author lists from OpenAlex, and classifies each citation as independent (verified author list, zero overlap), dependent (at least one shared author, with the shared names shown), or unverified (author list could not be retrieved; explicitly marked ``do not use''). Name comparison folds diacritics and punctuation, parses surnames with particles, and requires surname equality plus agreement of all shared-position initials; user-confirmed aliases override the heuristic. (7) The results view provides a dashboard (independence ratio, per-year, per-venue, per-country and impact-bucket breakdowns), citation contexts from Semantic Scholar (the citing sentences, citation intent, and an influential-citation flag, summarized as ``built upon'' versus ``mentioned''), and exports to CSV, multi-sheet Excel, and a PDF report that includes a methodology and audit statement. Every citation row carries its source database, source URL, retrieval timestamp, and justification.
+The workflow has seven steps (Fig.~\ref{fig:workflow}). (1) The user imports their publication list from Google Scholar. Because Scholar has no API and blocks automated access, the primary route is a copy-and-paste import: the user selects their profile page and pastes it into the tool, which parses the clipboard's HTML flavor locally. Scholar data is used only for the initial paper list; author lists are never taken from Scholar snippets. (2) The user confirms their identity and name variants. (3) Each paper is resolved against OpenAlex/Crossref to obtain a verified full author list, DOI, venue, and ISSN; ambiguous matches are presented for manual resolution, and missing papers can be added by DOI. (4) Coauthors pooled from the verified author lists are de-duplicated by OpenAlex author identifier, and the user can merge remaining name variants into alias groups. (5) Optionally, the user uploads an official journal-metrics table (e.g.\ a Journal Citation Reports export); otherwise the tool fetches OpenAlex's two-year mean citedness for every citing journal and labels it explicitly as a proxy rather than an official impact factor. (6) For every confirmed paper the tool retrieves all citing works and their author lists from OpenAlex, and classifies each citation as independent (verified author list, zero overlap), dependent (at least one shared author, with the shared names shown), or unverified (author list could not be retrieved; explicitly marked ``do not use''). Name comparison folds diacritics and punctuation, parses surnames with particles, and requires surname equality plus agreement of all shared-position initials; user-confirmed aliases override the heuristic. (7) The results view provides a dashboard (independence ratio, per-year, per-venue, per-country and impact-bucket breakdowns), citation contexts from Semantic Scholar (the citing sentences, citation intent, and an influential-citation flag, summarized as ``built upon'' versus ``mentioned''), and exports to CSV, multi-sheet Excel, and a PDF report that includes a methodology and audit statement. Every citation row carries its source database, source URL, retrieval timestamp, and justification.
 
 The client handles the practical failure modes of free bibliographic APIs: rate limits are honored with exponential backoff and \texttt{Retry-After}, a circuit breaker prevents request storms, failed lookups are retried after a cooldown, and a run in which citing-paper lookups failed is reported as incomplete rather than as a zero-citation result.
 
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{fig2_dashboard.png}
+\caption{Results dashboard for the author's profile (41 publications, 758 citing works): independence ratio, verified/independent/dependent/unverified counts, impact-bucket tiles, and per-year and per-venue breakdowns. Every underlying citation row carries its source database, source URL, retrieval date, and classification justification.}
+\label{fig:dashboard}
+\end{figure}
+
 \section{Impact overview}
 
-The tool turns a multi-day manual audit into an analysis that completes in minutes. In the author's own case---41 publications, 758 citing works---the full classification runs in a few minutes in the browser and reports a 71.6\% independent-citation ratio with a complete audit trail; the same audit performed manually would require checking author overlap for each of the 758 citing papers individually.
+The tool turns a multi-day manual audit into an analysis that completes in minutes. In the author's own case---41 publications, 758 citing works---the full classification runs in a few minutes in the browser and reports a 71.6\% independent-citation ratio with a complete audit trail (Fig.~\ref{fig:dashboard}); the same audit performed manually would require checking author overlap for each of the 758 citing papers individually.
 
 Beyond the author's use, the public deployment shows organic adoption within days of release: anonymous usage counts recorded 14 imported profiles and 13 completed analyses in the first days, with users downloading PDF and Excel reports, and unsolicited positive feedback through the built-in comment channel. The intended and observed use cases are evaluations in which citation independence must be documented or demonstrated: tenure and promotion packages, award and fellowship nominations, and individual benchmarking in hiring.
 
