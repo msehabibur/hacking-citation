@@ -14,7 +14,7 @@ const AppConfig = {
   openAlexApiKey: '',     // optional OpenAlex Premium api_key (from localStorage)
   s2ApiKey: '',           // optional Semantic Scholar API key (from localStorage)
   institutionalProxy: '', // optional EZproxy prefix for one-click full-text access
-  version: '1.2.0',
+  version: '1.3.0',
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -177,6 +177,39 @@ function cleanText(s) {
   return t;
 }
 
+/**
+ * Make text safe for jsPDF's built-in (Latin-1 only) fonts. Greek letters,
+ * math symbols, sub/superscripts, and smart punctuation otherwise render as
+ * garbage (e.g. β → ², ≥ → "e). Transliterates to readable ASCII equivalents.
+ */
+const PDF_CHAR_MAP = {
+  '≥': '>=', '≤': '<=', '≠': '!=', '≈': '~', '∼': '~', '±': '+/-',
+  '–': '-', '—': '-', '−': '-', '‑': '-', '…': '...',
+  '“': '"', '”': '"', '‘': "'", '’': "'", '′': "'", '″': '"',
+  '→': '->', '←': '<-', '↔': '<->', '⇒': '=>',
+  'α': 'alpha', 'β': 'beta', 'γ': 'gamma', 'δ': 'delta', 'ε': 'epsilon',
+  'ζ': 'zeta', 'η': 'eta', 'θ': 'theta', 'κ': 'kappa', 'λ': 'lambda',
+  'μ': 'mu', 'µ': 'mu', 'ν': 'nu', 'ξ': 'xi', 'π': 'pi', 'ρ': 'rho',
+  'σ': 'sigma', 'τ': 'tau', 'φ': 'phi', 'χ': 'chi', 'ψ': 'psi', 'ω': 'omega',
+  'Δ': 'Delta', 'Γ': 'Gamma', 'Θ': 'Theta', 'Λ': 'Lambda', 'Π': 'Pi',
+  'Σ': 'Sigma', 'Φ': 'Phi', 'Ψ': 'Psi', 'Ω': 'Omega',
+  '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4', '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9',
+  '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9',
+  '⁻': '-', '⁺': '+', '×': 'x', '÷': '/', '‖': '||', '∕': '/',
+  'ł': 'l', 'Ł': 'L', 'đ': 'd', 'Đ': 'D', 'ı': 'i',
+};
+function pdfSafe(s) {
+  if (s == null) return s;
+  return [...String(s)].map((ch) => {
+    if (PDF_CHAR_MAP[ch] != null) return PDF_CHAR_MAP[ch];
+    if (ch.codePointAt(0) <= 0xff) return ch;
+    // Accented letters outside Latin-1 (č, ş, ń, …): strip the accent.
+    const base = ch.normalize('NFKD').replace(/[̀-ͯ]/g, '');
+    if (base && [...base].every((c) => c.codePointAt(0) <= 0xff)) return base;
+    return '?';
+  }).join('');
+}
+
 function escapeHtml(s) {
   return String(s == null ? '' : s)
     .replace(/&/g, '&amp;')
@@ -188,5 +221,5 @@ function escapeHtml(s) {
 
 window.Util = {
   AppConfig, sleep, fetchJSON, mapLimit, normalizeDoi, normTitle,
-  titleSimilarity, normIssn, uid, nowIso, escapeHtml, cleanText,
+  titleSimilarity, normIssn, uid, nowIso, escapeHtml, cleanText, pdfSafe,
 };

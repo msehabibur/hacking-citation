@@ -82,6 +82,13 @@
     return `independent-citation-report_${who}_${date}.${ext}`;
   }
 
+  // The profile URL is blank when the profile was imported via copy-paste;
+  // fall back to the canonical URL built from the captured Scholar user id.
+  function profileUrl(m) {
+    return m.scholarProfileUrl ||
+      (m.scholarUserId ? `https://scholar.google.com/citations?user=${m.scholarUserId}&hl=en` : '');
+  }
+
   function summaryRows(project) {
     const s = (project.analysis && project.analysis.summary) || {};
     const m = project.meta || {};
@@ -89,7 +96,7 @@
     const rows = [
       ['Independent Citation Report — Summary'],
       ['Author', m.authorConfirmedName || ''],
-      ['Google Scholar profile', m.scholarProfileUrl || ''],
+      ['Google Scholar profile', profileUrl(m)],
       ['Report generated', project.analysis && project.analysis.runAt || ''],
       ['App version', window.Util.AppConfig.version],
       [],
@@ -190,6 +197,8 @@
     const cites = (project.analysis && project.analysis.citations) || [];
     const W = doc.internal.pageSize.getWidth();
     const pct = (x) => (x == null ? 'n/a' : (Math.round(x * 1000) / 10) + '%');
+    // jsPDF's built-in fonts are Latin-1 only — transliterate everything.
+    const pd = (v) => window.Util.pdfSafe(ct(v));
     let y = 54;
 
     doc.setFont('helvetica', 'bold'); doc.setFontSize(17);
@@ -198,8 +207,8 @@
 
     doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
     const meta = [
-      `Author: ${m.authorConfirmedName || '—'}`,
-      `Google Scholar profile: ${m.scholarProfileUrl || '—'}`,
+      `Author: ${pd(m.authorConfirmedName) || '—'}`,
+      `Google Scholar profile: ${profileUrl(m) || '—'}`,
       `Report generated: ${(project.analysis && project.analysis.runAt || '').replace('T', ' ').slice(0, 19)} UTC`,
       `Papers analyzed: ${project.analysis && project.analysis.analyzedPaperCount || 0}`,
     ];
@@ -218,7 +227,7 @@
         ['Independent citation ratio', pct(s.independentRatio)],
         ['Independent — IF > 20', String(s.independentIF_gt20 || 0)],
         ['Independent — IF > 10', String(s.independentIF_gt10 || 0)],
-        ['Independent — top journals (IF ≥ 10)', String(s.independentTopJournals || 0)],
+        ['Independent — top journals (IF >= 10)', String(s.independentTopJournals || 0)],
         ['Independent — highly-cited citing papers', String(s.independentHighlyCited || 0)],
       ],
       styles: { fontSize: 9, cellPadding: 4 },
@@ -232,7 +241,7 @@
     doc.autoTable({
       startY: y + 4,
       head: [['Cited paper', 'Year', 'Total', 'Indep.', 'Dep.', 'Unver.']],
-      body: (s.perPaper || []).map((p) => [ct(p.title), p.year || '', p.total, p.independent, p.dependent, p.unverified]),
+      body: (s.perPaper || []).map((p) => [pd(p.title), p.year || '', p.total, p.independent, p.dependent, p.unverified]),
       styles: { fontSize: 8, cellPadding: 3, overflow: 'linebreak' },
       columnStyles: { 0: { cellWidth: 250 } },
       headStyles: { fillColor: [33, 66, 120] }, theme: 'grid', margin: { left: 40, right: 40 },
@@ -246,7 +255,7 @@
       startY: 60,
       head: [['#', 'Citing paper', 'Year', 'Venue', 'DOI', 'Cited paper']],
       body: cites.filter((c) => c.classification === 'independent').map((c, i) => [
-        i + 1, ct(c.citingTitle), c.year || '', ct(c.venue), c.doi || '', ct(c.citedPaperTitle)]),
+        i + 1, pd(c.citingTitle), c.year || '', pd(c.venue), c.doi || '', pd(c.citedPaperTitle)]),
       styles: { fontSize: 7.5, cellPadding: 3, overflow: 'linebreak' },
       columnStyles: { 1: { cellWidth: 150 }, 3: { cellWidth: 90 }, 4: { cellWidth: 90 }, 5: { cellWidth: 120 } },
       headStyles: { fillColor: [22, 120, 66] }, theme: 'grid', margin: { left: 40, right: 40 },
@@ -260,7 +269,7 @@
       startY: 60,
       head: [['#', 'Citing paper', 'Year', 'Shared author(s)', 'Cited paper']],
       body: cites.filter((c) => c.classification === 'dependent').map((c, i) => [
-        i + 1, ct(c.citingTitle), c.year || '', (c.sharedAuthors || []).map((x) => ct(x.citing) + ' = ' + ct(x.cited)).join('; '), ct(c.citedPaperTitle)]),
+        i + 1, pd(c.citingTitle), c.year || '', (c.sharedAuthors || []).map((x) => pd(x.citing) + ' = ' + pd(x.cited)).join('; '), pd(c.citedPaperTitle)]),
       styles: { fontSize: 7.5, cellPadding: 3, overflow: 'linebreak' },
       columnStyles: { 1: { cellWidth: 150 }, 3: { cellWidth: 150 }, 4: { cellWidth: 120 } },
       headStyles: { fillColor: [150, 60, 40] }, theme: 'grid', margin: { left: 40, right: 40 },
@@ -295,7 +304,7 @@
     const pages = doc.internal.getNumberOfPages();
     for (let i = 1; i <= pages; i++) {
       doc.setPage(i); doc.setFontSize(8); doc.setTextColor(120);
-      doc.text(`Page ${i} of ${pages}  ·  Independent Citation Report  ·  ${m.authorConfirmedName || ''}`,
+      doc.text(`Page ${i} of ${pages}  -  Independent Citation Report  -  ${pd(m.authorConfirmedName) || ''}`,
         40, doc.internal.pageSize.getHeight() - 24);
     }
     doc.save(filename(project, 'pdf'));

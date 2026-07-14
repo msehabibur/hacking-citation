@@ -53,7 +53,12 @@
       if (titleEl && titleEl.getAttribute('href')) {
         scholarUrl = 'https://scholar.google.com' + titleEl.getAttribute('href');
       }
-      return { title, scholarAuthors, venueRaw, year, citedBy, scholarUrl };
+      // The cited-by count links to the Scholar "cites=…" listing page — keep
+      // it: the evidence-pack workflow sends the user straight there.
+      let citedByUrl = null;
+      const cbHref = citedEl && citedEl.getAttribute('href');
+      if (cbHref) citedByUrl = cbHref.startsWith('http') ? cbHref : 'https://scholar.google.com' + cbHref;
+      return { title, scholarAuthors, venueRaw, year, citedBy, scholarUrl, citedByUrl };
     }).filter((p) => p.title);
 
     return { profileName, affiliation, scholarUserId, papers };
@@ -120,6 +125,7 @@
       scholarAuthors: p.scholarAuthors,
       scholarCitedBy: p.citedBy,
       scholarUrl: p.scholarUrl,
+      citedByUrl: p.citedByUrl || null,
       doi: null,
       openalexId: null,
       authors: [],          // filled by resolver from OpenAlex/Crossref

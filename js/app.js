@@ -317,6 +317,12 @@
     p.meta.authorConfirmedName = p.meta.authorConfirmedName || parsed.profileName || '';
     p.meta.affiliation = parsed.affiliation || '';
     p.meta.scholarImportedAt = nowIso();
+    if (parsed.scholarUserId) {
+      p.meta.scholarUserId = parsed.scholarUserId;
+      if (!p.meta.scholarProfileUrl) {
+        p.meta.scholarProfileUrl = `https://scholar.google.com/citations?user=${parsed.scholarUserId}&hl=en`;
+      }
+    }
     const variants = new Set(p.meta.authorNameVariants || []);
     window.Scholar.nameVariants(parsed.profileName).forEach((v) => variants.add(v));
     p.meta.authorNameVariants = [...variants];
@@ -676,6 +682,9 @@
     $('#dlCsv').addEventListener('click', () => { track('download-csv'); window.Exports.exportCsv(Store.get()); });
     $('#dlXlsx').addEventListener('click', () => { track('download-excel'); window.Exports.exportExcel(Store.get()); });
     $('#dlPdf').addEventListener('click', () => { track('download-pdf'); window.Exports.exportPdf(Store.get()); });
+    $('#dlEvidencePack').addEventListener('click', () => { track('download-evidence-pack'); window.Evidence.downloadEvidencePack(Store.get()); });
+    $('#dlPieChart').addEventListener('click', () => { track('download-piechart'); window.Evidence.downloadPieChart(Store.get()); });
+    $('#dlExamples').addEventListener('click', () => { track('download-examples'); window.Evidence.downloadExamplesShortlist(Store.get()); });
     $('#reanalyzeBtn').addEventListener('click', () => { setStep(6); });
     $('#reclassifyBtn').addEventListener('click', () => {
       const p = Store.get();
