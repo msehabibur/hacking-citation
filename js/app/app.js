@@ -40,7 +40,8 @@
     const box = document.getElementById('liveCounts');
     if (!box) return;
     const read = (path) => fetch(COUNTER + encodeURIComponent(path) + '.json', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
+      // A path with no event yet answers 404 with a count of 0.
+      .then((r) => (r.ok || r.status === 404 ? r.json() : null))
       .then((d) => { const n = d && parseInt(String(d.count).replace(/[^0-9]/g, ''), 10); return Number.isFinite(n) ? n : null; })
       .catch(() => null);
     const [visits, likes, comments, reports] = await Promise.all(
