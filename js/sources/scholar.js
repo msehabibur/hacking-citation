@@ -228,6 +228,7 @@
    * clear error if no proxy can retrieve the data.
    * @param {(msg:string)=>void} onProgress
    */
+  const PAGE_TRIES = 5;
   async function fetchProfile(profileUrl, onProgress = () => {}) {
     const userId = extractUserId(profileUrl);
     if (!userId) throw new Error('That link has no "user=" part. Copy the address of the Scholar profile page and paste it again.');
@@ -237,11 +238,11 @@
     for (let page = 0; page < 40; page++) {
       onProgress(`Reading publications ${cstart + 1} to ${cstart + 100}`);
       let html = null;
-      // Each page gets three tries: a relay that fails once often answers the next time,
-      // and one refused page must not cut a long list short.
-      for (let attempt = 0; attempt < 3 && !html; attempt++) {
+      // Each page gets five tries with a longer wait each time: a relay that fails once
+      // often answers the next time, and one refused page must not cut a long list short.
+      for (let attempt = 0; attempt < PAGE_TRIES && !html; attempt++) {
         try { html = await fetchHtml(pageUrl(userId, cstart), onProgress); }
-        catch (e) { if (attempt < 2) await new Promise((r) => setTimeout(r, 2000)); }
+        catch (e) { if (attempt < PAGE_TRIES - 1) await new Promise((r) => setTimeout(r, 2000 * (attempt + 1))); }
       }
       if (!html) {
         if (page === 0) {
