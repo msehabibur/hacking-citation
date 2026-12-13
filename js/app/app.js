@@ -159,6 +159,7 @@
     }
     // A saved analysis opens on its results, so a long run is found again at once.
     setStep(p.analysis ? 7 : 1);
+    if (!p.meta.sample && p.meta.authorConfirmedName) savedName = p.meta.authorConfirmedName;
     showSampleNote();
     // "?sample" in the address opens the sample report. A project of the visitor that is
     // stored in this browser is replaced only after a yes, and the address loses "?sample",
@@ -210,21 +211,29 @@
     });
     $('#resetBtn').addEventListener('click', () => {
       if (!confirm('Reset and discard the current project?')) return;
-      epoch++; resultsStale = false;
-      Store.reset();
-      showSampleNote();
-      for (let i = 1; i <= 7; i++) markStepDone(i, false);
-      ['#dashboard', '#resultTable', '#authorMatches'].forEach((s) => { const el = $(s); if (el) el.innerHTML = ''; });
-      status('#importStatus', '');
-      status('#ifStatus', '');
-      if ($('#runProgress')) $('#runProgress').hidden = true;
-      if ($('#resolveProgress')) $('#resolveProgress').textContent = '';
-      if ($('#resolveBarWrap')) $('#resolveBarWrap').style.display = 'none';
-      window.UI.renderJournalIFPreview();
-      refreshAll();
-      setStep(1);
-      toast('Reset.');
+      resetProject();
     });
+    $('#savedNoteBtn').addEventListener('click', () => {
+      if (!confirm(`Remove the saved project of “${savedName}” from this browser?`)) return;
+      resetProject();
+    });
+  }
+
+  function resetProject() {
+    epoch++; resultsStale = false;
+    Store.reset();
+    showSampleNote();
+    for (let i = 1; i <= 7; i++) markStepDone(i, false);
+    ['#dashboard', '#resultTable', '#authorMatches'].forEach((s) => { const el = $(s); if (el) el.innerHTML = ''; });
+    status('#importStatus', '');
+    status('#ifStatus', '');
+    if ($('#runProgress')) $('#runProgress').hidden = true;
+    if ($('#resolveProgress')) $('#resolveProgress').textContent = '';
+    if ($('#resolveBarWrap')) $('#resolveBarWrap').style.display = 'none';
+    window.UI.renderJournalIFPreview();
+    refreshAll();
+    setStep(1);
+    toast('Reset.');
   }
 
   /** Show a project that was just loaded: the results when it has an analysis, the paper list otherwise. */
@@ -378,7 +387,20 @@
 
     // The Scholar button opens this same page.
     $('#scholarButton').href = window.Scholar.bookmarkletCode(location.origin + location.pathname);
-    $('#scholarButton').addEventListener('click', (e) => { e.preventDefault(); toast('Drag the button to the bookmarks bar, then click it on the Scholar profile page.'); });
+    $('#scholarButton').addEventListener('click', (e) => {
+      e.preventDefault();
+      $('#bookmarkHelp').hidden = false;
+      $('#bookmarkHelp').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+    $('#copyBookmarkBtn').addEventListener('click', async () => {
+      const code = $('#scholarButton').href;
+      try { await navigator.clipboard.writeText(code); }
+      catch (err) {
+        const t = document.createElement('textarea'); t.value = code; document.body.appendChild(t);
+        t.select(); document.execCommand('copy'); t.remove();
+      }
+      toast('Bookmark code copied. Paste it into the URL field of a new bookmark.');
+    });
     // If a Scholar URL was saved earlier, point the helper link at it.
     const savedUrl = Store.get().meta.scholarProfileUrl;
     if (savedUrl && /scholar\.google\./.test(savedUrl)) {
@@ -402,9 +424,18 @@
       track('sample-opened');
     } catch (err) { status('#importStatus', `The sample report could not be read (${err.message}).`, 'err'); }
   }
+  // The name of a project that was already stored in this browser when the page opened.
+  let savedName = null;
   function showSampleNote() {
+    const p = Store.get();
     const el = $('#sampleNote');
-    if (el) el.hidden = !Store.get().meta.sample;
+    if (el) el.hidden = !p.meta.sample;
+    const saved = $('#savedNote');
+    if (saved) {
+      saved.hidden = !(savedName && !p.meta.sample && p.meta.authorConfirmedName === savedName);
+      if (!saved.hidden) $('#savedNoteText').textContent =
+        `This browser holds a saved project of “${savedName}” with ${pubs(p.papers.length)}. It opens each time this page is opened here.`;
+    }
   }
 
   /** An ORCID iD or an OpenAlex author link in the link box: the works come from OpenAlex. */

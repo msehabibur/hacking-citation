@@ -15,7 +15,7 @@
   <script type="application/ld+json">
   {"@context": "https://schema.org", "@type": "WebApplication", "name": "Independent Citation Report", "alternateName": ["Independent citation calculator", "Google Scholar self-citation checker"], "url": "https://msehabibur.github.io/hacking-citation/", "description": "A free browser tool that counts the independent citations of a Google Scholar profile. A citation is independent when the citing paper and the cited paper share no author. Author lists come from OpenAlex and Crossref.", "applicationCategory": "EducationalApplication", "operatingSystem": "Any", "browserRequirements": "JavaScript in a current desktop browser", "isAccessibleForFree": true, "codeRepository": "https://github.com/msehabibur/hacking-citation", "license": "https://opensource.org/licenses/MIT", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "author": {"@type": "Person", "name": "Md Habibur Rahman", "url": "https://msehabibur.github.io/"}, "keywords": "independent citations, independent citation calculator, self-citation, exclude self-citations, Google Scholar, OpenAlex, Crossref, EB-1A, NIW, O-1, tenure"}
   </script>
-  <link rel="stylesheet" href="css/styles.css?v=1.6.3" />
+  <link rel="stylesheet" href="css/styles.css?v=1.6.4" />
   <!-- Anonymous usage counts (GoatCounter): no cookies, no personal data -->
   <script data-goatcounter="https://opensci.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
   <link rel="icon" type="image/png" href="assets/favicon.png" />
@@ -68,6 +68,8 @@
   <main class="content">
     <div id="sampleNote" class="note sample-note" hidden>This is the sample report: the Google Scholar profile of Habibur Rahman, who made this tool, counted on 13 December 2026.
     Click <strong>Reset</strong> at the top to start with your own profile.</div>
+    <div id="savedNote" class="note saved-note" hidden><span id="savedNoteText"></span>
+      <button id="savedNoteBtn" class="btn ghost danger">Remove it and start a new profile</button></div>
     <!-- STEP 1 -->
     <section class="panel" data-panel="1">
       <h2>1 · Import a Google Scholar profile</h2>
@@ -91,10 +93,18 @@
       <div class="card" id="buttonCard">
         <h3>Or use the Scholar button</h3>
         <ol class="howto">
-          <li>Drag this button to the bookmarks bar of your browser: <a id="scholarButton" class="btn primary" href="#">Send to Citation Report</a>
+          <li>Hold the mouse on this button and drag it up onto the bookmarks bar of your browser:
+              <a id="scholarButton" class="bookmarklet" href="#" title="Drag me to the bookmarks bar">Send to Citation Report</a>
               (show the bar with <strong>Cmd/Ctrl + Shift + B</strong>).</li>
-          <li>Open the Google Scholar profile and click the bookmark. It reads all publications in that tab and brings them here.</li>
+          <li>Open the Google Scholar profile and click the new bookmark in the bar. It reads all publications in that tab and brings them here.</li>
         </ol>
+        <div id="bookmarkHelp" class="note" hidden>
+          <p><strong>Drag the button, do not click it.</strong> Press on it, keep the mouse button down, move it onto the
+          bookmarks bar under the address bar and let go. A bookmark named “Send to Citation Report” appears there.</p>
+          <p>If dragging does not work: click <button id="copyBookmarkBtn" class="btn">Copy the bookmark code</button>,
+          then right-click the bookmarks bar, choose <strong>Add page</strong> (Chrome) or <strong>Add Bookmark</strong>
+          (Firefox), name it Send to Citation Report and paste the code into the URL field.</p>
+        </div>
         <p class="muted small">The bookmark runs on the Scholar page only when you click it, and it sends the list to this page and nowhere else.</p>
       </div>
 
@@ -392,21 +402,21 @@
 </footer>
 
 <!-- Modules (order matters: dependencies first) -->
-<script src="js/core/util.js?v=1.6.3"></script>
-<script src="js/core/names.js?v=1.6.3"></script>
-<script src="js/sources/openalex.js?v=1.6.3"></script>
-<script src="js/sources/crossref.js?v=1.6.3"></script>
-<script src="js/sources/semanticscholar.js?v=1.6.3"></script>
-<script src="js/sources/scholar.js?v=1.6.3"></script>
-<script src="js/analysis/resolver.js?v=1.6.3"></script>
-<script src="js/analysis/independence.js?v=1.6.3"></script>
-<script src="js/analysis/impact.js?v=1.6.3"></script>
-<script src="js/analysis/contexts.js?v=1.6.3"></script>
-<script src="js/analysis/profile.js?v=1.6.3"></script>
-<script src="js/report/exports.js?v=1.6.3"></script>
-<script src="js/report/evidence.js?v=1.6.3"></script>
-<script src="js/app/store.js?v=1.6.3"></script>
-<script src="js/app/ui.js?v=1.6.3"></script>
-<script src="js/app/app.js?v=1.6.3"></script>
+<script src="js/core/util.js?v=1.6.4"></script>
+<script src="js/core/names.js?v=1.6.4"></script>
+<script src="js/sources/openalex.js?v=1.6.4"></script>
+<script src="js/sources/crossref.js?v=1.6.4"></script>
+<script src="js/sources/semanticscholar.js?v=1.6.4"></script>
+<script src="js/sources/scholar.js?v=1.6.4"></script>
+<script src="js/analysis/resolver.js?v=1.6.4"></script>
+<script src="js/analysis/independence.js?v=1.6.4"></script>
+<script src="js/analysis/impact.js?v=1.6.4"></script>
+<script src="js/analysis/contexts.js?v=1.6.4"></script>
+<script src="js/analysis/profile.js?v=1.6.4"></script>
+<script src="js/report/exports.js?v=1.6.4"></script>
+<script src="js/report/evidence.js?v=1.6.4"></script>
+<script src="js/app/store.js?v=1.6.4"></script>
+<script src="js/app/ui.js?v=1.6.4"></script>
+<script src="js/app/app.js?v=1.6.4"></script>
 </body>
 </html>
