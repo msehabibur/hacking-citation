@@ -727,6 +727,77 @@ test('independence: citations of every record of a paper are read and counted on
 });
 
 /* ---------------- profile.js ---------------- */
+test('profile: one person with two records, a short form or a new affiliation is listed once', () => {
+  const win = loadApp();
+  const au = (name, extra = {}) => ({ name, ...extra });
+  const oa = (n) => `https://openalex.org/A${n}`;
+  const BUET = 'Bangladesh University of Engineering and Technology';
+  const owner = (extra = {}) => au('Md. Habibur Rahman', { openalexId: oa(1), orcid: '0000-0002-7705-984X', ...extra });
+  const project = {
+    meta: { authorConfirmedName: 'Habibur Rahman', authorNameVariants: ['H Rahman'] },
+    papers: [
+      // The owner's records carry "Md.", which the profile name leaves out.
+      { id: 'p1', include: true, year: 2020, authors: [owner({ institutions: [BUET] }),
+        au('Emdadul Haque Chowdhury', { openalexId: oa(2), orcid: '0000-0002-8212-7923', institutions: [BUET] }),
+        au('Didarul Ahasan Redwan', { openalexId: oa(3), institutions: [BUET], countries: ['BD'] })] },
+      // The same coauthor with no author id and a second ORCID, as OpenAlex returns it.
+      { id: 'p2', include: true, year: 2021, authors: [owner(),
+        au('Emdadul Haque Chowdhury', { orcid: '0000-0001-8916-6100', institutions: [BUET] })] },
+      { id: 'p3', include: true, year: 2022, authors: [au('M. Habibur Rahman'), au('Emdadul Haque Chowdhury', { institutions: [BUET] })] },
+      { id: 'p4', include: true, year: 2023, authors: [owner({ institutions: ['Purdue University'] }), au('E. H. Chowdhury'),
+        au('Arun Mannodi-Kanakkithodi', { openalexId: oa(4), institutions: ['Purdue University'] })] },
+      // A coauthor who moved: another author record, another institution, no coauthor in common.
+      { id: 'p5', include: true, year: 2025, authors: [au('Habibur Rahman'),
+        au('Didarul Ahasan Redwan', { openalexId: oa(9), institutions: ['New Laboratory'], countries: ['US'] })] },
+      // Two people with one name on one paper stay two people.
+      { id: 'p6', include: true, year: 2024, authors: [owner(), au('Wei Zhang', { openalexId: oa(5), institutions: ['North University'] }),
+        au('Wei Zhang', { openalexId: oa(6), institutions: ['South University'] })] },
+      { id: 'p7', include: true, year: 2024, authors: [owner(), au('Wei Zhang', { institutions: ['South University'] })] },
+      // The same full name with another ORCID and nothing else in common is left apart.
+      { id: 'p8', include: true, year: 2019, authors: [owner(), au('Maria Rossi', { orcid: '0000-0002-1825-0097', institutions: ['Alpha University'] })] },
+      { id: 'p9', include: true, year: 2018, authors: [owner(), au('Maria Rossi', { orcid: '0000-0001-5109-3700', institutions: ['Omega Institute'] })] },
+    ],
+  };
+  const people = win.Profile.coauthors(project);
+  const named = (n) => people.filter((c) => c.name === n);
+  assert.equal(people.some((c) => /Habibur/.test(c.name)), false);          // the owner is not a coauthor
+  assert.equal(named('Emdadul Haque Chowdhury').length, 1);
+  const ehc = named('Emdadul Haque Chowdhury')[0];
+  assert.equal(ehc.papers, 4);
+  assert.deepEqual([...ehc.orcids].sort(), ['0000-0001-8916-6100', '0000-0002-8212-7923']);
+  assert.deepEqual([...ehc.variants].sort(), ['E. H. Chowdhury', 'Emdadul Haque Chowdhury']);
+  assert.equal(named('Didarul Ahasan Redwan').length, 1);
+  const dar = named('Didarul Ahasan Redwan')[0];
+  assert.equal(dar.papers, 2);
+  assert.equal(dar.affiliation, 'New Laboratory');                          // the place on the most recent paper
+  assert.equal(dar.country, 'US');
+  assert.deepEqual([...dar.institutions], ['New Laboratory', BUET]);
+  assert.equal(dar.affiliations[1].lastYear, 2020);
+  assert.deepEqual([...dar.openalexIds].sort(), ['A3', 'A9']);
+  assert.equal(named('Wei Zhang').length, 2);
+  assert.deepEqual([...named('Wei Zhang').map((c) => c.papers)].sort(), [1, 2]);  // the third entry joins the one at its institution
+  assert.equal(named('Wei Zhang').find((c) => c.papers === 2).affiliation, 'South University');
+  assert.equal(named('Maria Rossi').length, 2);
+  assert.equal(named('Arun Mannodi-Kanakkithodi')[0].papers, 1);
+  assert.equal(people.length, 7);
+});
+
+test('names: a given-name prefix or a leading initial may be left out', () => {
+  const win = loadApp();
+  const m = new win.Names.NameMatcher([]);
+  const rel = (a, b) => win.Names.nameRelation(win.Names.parseName(a), win.Names.parseName(b));
+  assert.equal(m.same('Md. Habibur Rahman', 'Habibur Rahman'), true);
+  assert.equal(m.same('M. Habibur Rahman', 'Habibur Rahman'), true);
+  assert.equal(m.same('A. Habibur Rahman', 'M. Habibur Rahman'), false);
+  assert.equal(m.same('Md. Habibur Rahman', 'Md. Zahidur Rahaman'), false);
+  assert.equal(rel('Md. Habibur Rahman', 'Habibur Rahman'), 'full');
+  assert.equal(rel('Emdadul Haque Chowdhury', 'E. H. Chowdhury'), 'weak');
+  assert.equal(rel('Sung-Wook Hong', 'Sungwook Hong'), 'full');
+  assert.equal(rel('MH Rahman', 'Md. Habibur Rahman'), 'weak');
+  assert.equal(rel('Wei Zhang', 'Wen Zhang'), null);
+  assert.equal(rel('Wei Min Zhang', 'Wei Ling Zhang'), null);
+});
+
 test('profile: coauthors are joined by OpenAlex id, ORCID and name with no input', () => {
   const win = loadApp();
   const au = (name, extra = {}) => ({ name, ...extra });

@@ -49,17 +49,17 @@ A record with tens of thousands of citations is read in pages of 200 citing pape
 ## Classification rules
 
 - **Independent**: the cited paper and the citing paper both have a verified author list, and no author is on both.
-- **Dependent**: at least one author is on both papers. Two entries are the same person when they share an OpenAlex author ID or an ORCID, when the normalized names match (accents, hyphenated and apostrophe surnames, suffixes, initials), or when both are in an alias group. The matched names are shown on every row.
+- **Dependent**: at least one author is on both papers. Two entries are the same person when they share an OpenAlex author ID or an ORCID, when the normalized names match (accents, hyphenated and apostrophe surnames, suffixes, initials, a prefix such as "Md."), or when both are in an alias group. The matched names are shown on every row.
 - **Unverified**: one of the two author lists is missing. These rows are left out of the independent and dependent counts. A citing paper with more than 100 authors is checked against its full author list.
 
-Coauthors are found without any input. The identity of a person comes from the OpenAlex author ID and the ORCID, so the result is as complete as those records. A name form that the databases do not link can be added by hand in step 4.
+Coauthors are found without any input. Author entries are joined into one person by the OpenAlex author ID, by the ORCID and by the name. This covers a person with two author records or two ORCIDs, a short form such as "E. H. Chowdhury", a prefix such as "Md." that some papers leave out, and a person who moved to a new institution. Two authors of the same paper are always kept as two people. A name that fits two different people is joined to the one it shares an institution or a coauthor with. A name form that still stays apart can be added by hand in step 4.
 
 ## Research profile
 
 Step 4 is built from the author lists and topics of the papers:
 
 - research areas: the fields and topics that OpenAlex assigns to the papers
-- top coauthors: shared papers, years, affiliation on the most recent shared paper, country, OpenAlex and ORCID links
+- top coauthors: shared papers, years, affiliation on the most recent shared paper with the earlier ones below it, country, OpenAlex and ORCID links
 - coauthor network: the coauthors with the most shared papers, with a line between two coauthors who wrote a paper of the profile together
 
 ## Exports
@@ -105,7 +105,7 @@ On macOS, `./start.command` starts the server and opens the browser, and `./stop
 node tests/run.mjs
 ```
 
-The suite has 39 tests and needs only Node. It includes a record of 50,000 citations read with a key and without one.
+The suite has 41 tests and needs only Node. It includes a record of 50,000 citations read with a key and without one.
 
 ## License
 

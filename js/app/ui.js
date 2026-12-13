@@ -237,11 +237,22 @@
       and a line joins two coauthors who wrote a paper of this profile together.</p>`;
   }
 
+  /** The other affiliations of a coauthor: the places before a move, and joint ones. */
+  function otherPlaces(c) {
+    const now = c.affiliations[0];
+    const span = (x) => (x.firstYear && x.lastYear ? ` (${x.firstYear === x.lastYear ? x.firstYear : `${x.firstYear}\u2013${x.lastYear}`})` : '');
+    const earlier = c.affiliations.slice(1).filter((x) => (x.lastYear || 0) < (now.lastYear || 0));
+    const also = c.affiliations.slice(1).filter((x) => !earlier.includes(x));
+    const line = (label, list) => (list.length
+      ? `<div class="muted small">${label}: ${list.slice(0, 3).map((x) => escapeHtml(x.name) + span(x)).join(', ')}${list.length > 3 ? `, and ${list.length - 3} more` : ''}</div>` : '');
+    return line('also', also) + line('earlier', earlier);
+  }
+
   function coauthorTableHtml(people) {
     const q = profileView.q.trim().toLowerCase();
     const rank = new Map(people.map((c, i) => [c, i + 1]));
     const hits = q ? people.filter((c) => c.variants.some((v) => v.toLowerCase().includes(q))
-      || (c.affiliation || '').toLowerCase().includes(q)
+      || c.institutions.some((x) => x.toLowerCase().includes(q))
       || (c.country ? regionName(c.country).toLowerCase().includes(q) : false)) : people;
     profileView.page = clampPage(profileView.page, hits.length, COAUTHOR_ROWS);
     const rows = hits.slice(profileView.page * COAUTHOR_ROWS, (profileView.page + 1) * COAUTHOR_ROWS);
@@ -256,7 +267,7 @@
         const others = c.variants.filter((v) => v !== c.name);
         return `<tr><td>${rank.get(c)}</td>
           <td><strong class="nowrap">${escapeHtml(c.name)}</strong>${others.length ? `<div class="muted small">also written: ${escapeHtml(others.join(', '))}</div>` : ''}</td>
-          <td>${c.affiliation ? escapeHtml(c.affiliation) : '<span class="muted">not listed</span>'}</td>
+          <td>${c.affiliation ? escapeHtml(c.affiliation) : '<span class="muted">not listed</span>'}${otherPlaces(c)}</td>
           <td>${c.country ? escapeHtml(regionName(c.country)) : ''}</td>
           <td>${fmtInt(c.papers)}</td>
           <td class="nowrap">${c.firstYear ? (c.firstYear === c.lastYear ? c.firstYear : `${c.firstYear}\u2013${c.lastYear}`) : ''}</td>

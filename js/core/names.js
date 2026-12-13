@@ -19,6 +19,9 @@ const NAME_PARTICLES = new Set([
 const NAME_SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv']);
 const CREDENTIAL_SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv', 'v', 'phd', 'md', 'do', 'dds', 'dvm', 'rn', 'frs']);
 const JUNK_AUTHORS = new Set(['et al', 'anonymous', 'unknown']);
+// A first given name that one person writes on some papers and leaves out on
+// others: "Md. Habibur Rahman" and "Habibur Rahman".
+const GIVEN_PREFIXES = new Set(['md', 'mohd', 'mohammad', 'mohammed', 'muhammad', 'muhammed', 'mohamed', 'mst']);
 
 const EXTRA_FOLD = {
   'ł': 'l', 'ø': 'o', 'đ': 'd', 'ı': 'i', 'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'ð': 'd', 'þ': 'th',
@@ -149,6 +152,75 @@ function initialsCompatible(initsA, initsB) {
 }
 
 /**
+ * True when x starts with a given name that y leaves out: a prefix such as
+ * "Md." ("Md. Habibur Rahman", "Habibur Rahman"), or an initial in front of the
+ * same full given name ("J. Robert Smith", "Robert Smith").
+ */
+function leadDropped(x, y) {
+  if (x.given.length < 2 || !y.given.length) return false;
+  const lead = x.given[0];
+  const prefix = GIVEN_PREFIXES.has(lead);
+  if (!prefix && !(lead.length === 1 && x.given[1].length > 1 && x.given[1] === y.given[0])) return false;
+  // "MD" in capitals is read as two initials, so the rest starts after them.
+  const rest = x.initials.slice(Math.max(1, x.initials.length - x.given.length + 1));
+  return initialsCompatible(rest, y.initials);
+}
+
+/** How two given-name tokens agree: 'full' (the same word), 'init' (an initial of it), or null. */
+function tokenMatch(s, t) {
+  if (s === t) return s.length > 1 ? 'full' : 'init';
+  if (s.length === 1 || t.length === 1) return s[0] === t[0] ? 'init' : null;
+  return GIVEN_PREFIXES.has(s) && GIVEN_PREFIXES.has(t) && s[0] === t[0] ? 'init' : null;
+}
+
+/** Compare two given-name lists. @returns {'full'|'weak'|null} */
+function givenRelation(ga, gb) {
+  if (!ga.length || !gb.length) return 'weak';            // a surname alone fits anyone with it
+  const [s, l] = ga.length <= gb.length ? [ga, gb] : [gb, ga];
+  if (!tokenMatch(s[0], l[0])) return null;
+  let full = 0, j = 0;
+  for (const tok of s) {
+    // Each name of the shorter form has to appear, in order, in the longer one.
+    let m = null;
+    while (j < l.length && !(m = tokenMatch(tok, l[j]))) j++;
+    if (!m) return null;
+    if (m === 'full') full++;
+    j++;
+  }
+  return s.length === l.length && full > 0 ? 'full' : 'weak';
+}
+
+/**
+ * How strongly two parsed names point to one person, for joining the records
+ * of one coauthor: 'full' when the surname and a full given name agree and no
+ * part disagrees, 'weak' when only initials or part of the name agree, null
+ * when the names disagree.
+ */
+function nameRelation(a, b) {
+  if (!a.last || !b.last) return null;
+  const whole = (p) => p.given.join('') + ' ' + p.last.replace(/ /g, '');
+  // "Sung-Wook Hong" and "Sungwook Hong", "Ana Garcia-Lopez" and "Ana Garcia Lopez".
+  if (whole(a) === whole(b) || [...a.given, a.last].join(' ') === [...b.given, b.last].join(' ')) {
+    return a.given.some((t) => t.length > 1) ? 'full' : 'weak';
+  }
+  if (a.last !== b.last) return heuristicSame(a, b) ? 'weak' : null;
+  // Initials written together ("MH Rahman") are compared one by one.
+  const split = (p) => (p.initials.length > p.given.length ? p.initials : p.given);
+  const ga = split(a), gb = split(b);
+  let best = givenRelation(ga, gb);
+  // One side may leave out the first given name: a prefix ("Md."), or an initial
+  // in front of a full name. The initial counts only when the full name agrees.
+  for (const [x, y] of [[ga, gb], [gb, ga]]) {
+    if (best === 'full' || x.length < 2) continue;
+    const prefix = GIVEN_PREFIXES.has(x[0]);
+    if (!prefix && !(x[0].length === 1 && x[1].length > 1)) continue;
+    const r = givenRelation(x.slice(1), y);
+    if (r === 'full' || (r === 'weak' && prefix && !best)) best = r;
+  }
+  return best;
+}
+
+/**
  * Heuristic same-person test between two parsed names.
  * Rule: surnames must be equal (including compound surname match such as
  * "Ana Garcia-Lopez" vs "Ana Garcia Lopez"), AND every shared-position initial
@@ -158,7 +230,7 @@ function initialsCompatible(initsA, initsB) {
 function heuristicSame(a, b) {
   if (!a.last || !b.last) return false;
   if (a.last === b.last) {
-    return initialsCompatible(a.initials, b.initials);
+    return initialsCompatible(a.initials, b.initials) || leadDropped(a, b) || leadDropped(b, a);
   }
   // Compound surname fallback: "Ana Garcia-Lopez" (last="garcia lopez", given=["ana"])
   // vs "Ana Garcia Lopez" (last="lopez", given=["ana","garcia"]).
@@ -323,4 +395,4 @@ function clusterNames(rawNames) {
   return clusters.map((c) => ({ rep: c.rep, variants: [...c.variants] }));
 }
 
-window.Names = { parseName, heuristicSame, NameMatcher, canonicalLabel, clusterNames, foldAccents, normalizeOrcid };
+window.Names = { parseName, heuristicSame, nameRelation, NameMatcher, canonicalLabel, clusterNames, foldAccents, normalizeOrcid };

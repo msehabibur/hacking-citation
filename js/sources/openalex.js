@@ -28,12 +28,14 @@
   function extractAuthors(work) {
     const a = (work && work.authorships) || [];
     const normOrcid = window.Names && window.Names.normalizeOrcid;
+    const named = (au) => (au.institutions || []).filter((i) => i && i.display_name);
     return a.map((au) => ({
       name: window.Util.cleanText((au.author && au.author.display_name) || au.raw_author_name || ''),
       rawName: au.raw_author_name || '',
       openalexId: (au.author && au.author.id) || null,
       orcid: normOrcid ? normOrcid(au.author && au.author.orcid) : ((au.author && au.author.orcid) || null),
-      institutions: (au.institutions || []).map((i) => i.display_name).filter(Boolean),
+      institutions: named(au).map((i) => i.display_name),
+      institutionCountries: named(au).map((i) => i.country_code || null),   // same order as institutions
       countries: (au.countries || []).filter(Boolean),
     })).filter((x) => x.name);
   }

@@ -211,8 +211,8 @@
 
     // The research profile: coauthors with affiliations, and research areas.
     const profile = window.Profile.build(project);
-    addSheet('Coauthors', [['Coauthor', 'Other spellings', 'Affiliation', 'Country', 'Shared papers', 'First year', 'Last year', 'OpenAlex author', 'ORCID']]
-      .concat(profile.coauthors.map((c) => [c.name, c.variants.filter((v) => v !== c.name).join(' | '), c.affiliation || '', c.country || '',
+    addSheet('Coauthors', [['Coauthor', 'Other spellings', 'Affiliation', 'Other affiliations', 'Country', 'Shared papers', 'First year', 'Last year', 'OpenAlex author', 'ORCID']]
+      .concat(profile.coauthors.map((c) => [c.name, c.variants.filter((v) => v !== c.name).join(' | '), c.affiliation || '', c.institutions.slice(1).join(' | '), c.country || '',
         c.papers, c.firstYear || '', c.lastYear || '', c.openalexId ? `https://openalex.org/${c.openalexId}` : '', c.orcid || ''])));
     addSheet('Research areas', [['Level', 'Area', 'Papers']]
       .concat(profile.areas.fields.map((r) => ['Field', r.name, r.count]))
