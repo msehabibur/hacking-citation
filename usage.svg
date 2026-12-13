@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="300" viewBox="0 0 820 300" font-family="Arial Narrow, Arial, sans-serif">
+<rect width="820" height="300" rx="12" fill="#ffffff"/>
+<text x="48" y="30" font-size="20" fill="#111827">Visits per week</text>
+<text x="48" y="52" font-size="14" fill="#5b6676">470 visits and 80 reports made from 10 Jul 2026 to 13 Dec 2026</text>
+<line x1="48" x2="804" y1="264.0" y2="264.0" stroke="#e5e9ef" stroke-width="1"/>
+<text x="40" y="268.0" font-size="12" fill="#5b6676" text-anchor="end">0</text>
+<line x1="48" x2="804" y1="216.5" y2="216.5" stroke="#e5e9ef" stroke-width="1"/>
+<text x="40" y="220.5" font-size="12" fill="#5b6676" text-anchor="end">100</text>
+<line x1="48" x2="804" y1="169.0" y2="169.0" stroke="#e5e9ef" stroke-width="1"/>
+<text x="40" y="173.0" font-size="12" fill="#5b6676" text-anchor="end">200</text>
+<line x1="48" x2="804" y1="121.5" y2="121.5" stroke="#e5e9ef" stroke-width="1"/>
+<text x="40" y="125.5" font-size="12" fill="#5b6676" text-anchor="end">300</text>
+<line x1="48" x2="804" y1="74.0" y2="74.0" stroke="#e5e9ef" stroke-width="1"/>
+<text x="40" y="78.0" font-size="12" fill="#5b6676" text-anchor="end">400</text>
+<path d="M52.4 264.0V107.5q0 -4 4 -4h16.0q4 0 4 4V264.0Z" fill="#0891B2"><title>Week of 6 Jul 2026: 338</title></path>
+<text x="48.0" y="286" font-size="12" fill="#5b6676">Jul</text>
+<path d="M85.3 264.0V231.4q0 -4 4 -4h16.0q4 0 4 4V264.0Z" fill="#0891B2"><title>Week of 13 Jul 2026: 77</title></path>
+<path d="M118.2 264.0V262.8q0 -4 4 -4h16.0q4 0 4 4V264.0Z" fill="#0891B2"><title>Week of 20 Jul 2026: 11</title></path>
+<path d="M151.0 264.0V264.0q0 -3.3249999999999886 3.3249999999999886 -3.3249999999999886h17.4q3.3249999999999886 0 3.3249999999999886 3.3249999999999886V264.0Z" fill="#0891B2"><title>Week of 27 Jul 2026: 7</title></path>
+<path d="M183.9 264.0V264.0q0 -3.3249999999999886 3.3249999999999886 -3.3249999999999886h17.4q3.3249999999999886 0 3.3249999999999886 3.3249999999999886V264.0Z" fill="#0891B2"><title>Week of 3 Aug 2026: 7</title></path>
+<text x="179.5" y="286" font-size="12" fill="#5b6676">Aug</text>
+<text x="343.8" y="286" font-size="12" fill="#5b6676">Sep</text>
+<path d="M414.0 264.0V262.8q0 -4 4 -4h16.0q4 0 4 4V264.0Z" fill="#0891B2"><title>Week of 21 Sep 2026: 11</title></path>
+<text x="475.3" y="286" font-size="12" fill="#5b6676">Oct</text>
+<text x="606.8" y="286" font-size="12" fill="#5b6676">Nov</text>
+<path d="M775.6 264.0V259.0q0 -4 4 -4h16.0q4 0 4 4V264.0Z" fill="#0891B2"><title>Week of 7 Dec 2026: 19</title></path>
+<text x="771.1" y="286" font-size="12" fill="#5b6676">Dec</text>
+<line x1="48" x2="804" y1="264" y2="264" stroke="#c9d1db" stroke-width="1"/>
+</svg>
