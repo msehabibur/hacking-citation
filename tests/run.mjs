@@ -1305,6 +1305,23 @@ test('openalex: names are suggested from the free autocomplete, with and without
   await assert.rejects(() => down.OpenAlex.autocompleteAuthors('Md Habibur'), /did not answer/);
 });
 
+test('profile: a paper with more than 30 authors adds no coauthors, unless every paper is that large', () => {
+  const win = loadApp();
+  const au = (name) => ({ name });
+  const word = (i) => 'abcdefghijklmnopqrstuvwxyz'[i % 26] + 'abcdefghijklmnopqrstuvwxyz'[Math.floor(i / 26) % 26] + 'son';
+  const crowd = Array.from({ length: 353 }, (_, i) => au(`Kim ${word(i)[0].toUpperCase()}${word(i).slice(1)}`));
+  const small = { id: 'p1', include: true, year: 2021, title: 'Small', authors: [au('Habibur Rahman'), au('Emdadul Chowdhury'), crowd[1]] };
+  const big = { id: 'p2', include: true, year: 2025, title: 'Hackathon report', authors: [au('Habibur Rahman'), ...crowd] };
+  const project = { meta: { authorConfirmedName: 'Habibur Rahman', authorNameVariants: [] }, papers: [small, big] };
+  const b = win.Profile.build(project);
+  assert.equal(b.coauthors.length, 2);                       // not 354
+  assert.deepEqual([...b.largePapers.map((x) => x.authors)], [354]);
+  assert.equal(b.coauthors.find((c) => c.name === crowd[1].name).papers, 1);
+  const onlyBig = win.Profile.build({ meta: project.meta, papers: [big] });
+  assert.equal(onlyBig.coauthors.length, 353);               // a profile of large papers keeps them
+  assert.equal(onlyBig.largePapers.length, 0);
+});
+
 /* ---------------- run ---------------- */
 let passed = 0;
 let failed = 0;

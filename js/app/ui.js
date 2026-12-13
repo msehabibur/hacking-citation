@@ -514,6 +514,15 @@
       stat('Institutions', fmtInt(prof.institutions.length)) +
       stat('Countries', fmtInt(prof.countries.length)) +
       stat('Years', span);
+    const big = prof.largePapers || [];
+    if ($('#profileLargeNote')) {
+      $('#profileLargeNote').hidden = !big.length;
+      $('#profileLargeNote').textContent = big.length
+        ? `Coauthors leave out ${big.length === 1 ? 'one paper' : fmtInt(big.length) + ' papers'} with more than 30 authors: ` +
+          big.map((x) => `“${x.title}” (${fmtInt(x.authors)} authors)`).join(', ') +
+          '. Their authors still count in the independence check.'
+        : '';
+    }
     const a = prof.areas;
     // Areas and keywords are ranked by papers, by citations, or by the independent citations of the analysis.
     const analysed = a.source === 'analysis';

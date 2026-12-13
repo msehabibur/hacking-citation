@@ -90,7 +90,7 @@ is saved in the browser and opens on its results after a reload.
 - paper graph: papers cited together, citing each other, or sharing references
 - top coauthors with years, affiliations, country, OpenAlex and ORCID links, and the coauthor network
 
-Each graph has a **Save image** button, and no circle or name covers another.
+A paper with more than 30 authors, such as a hackathon report, adds no coauthors. Each graph has a **Save image** button, and no circle or name covers another.
 
 ![Keyword map and paper graph of a sample report](assets/research-map.webp)
 </details>
@@ -119,7 +119,7 @@ hacking-citation/
 │   ├── report/         CSV, Excel, PDF and evidence pack
 │   └── app/            project state, rendering, controller
 ├── assets/             sample report and pictures
-├── tests/run.mjs       55 tests, Node only, run on every push
+├── tests/run.mjs       56 tests, Node only, run on every push
 ├── serve.py            local server with the Scholar proxy
 └── 404.html, sitemap.xml
 ```
@@ -129,7 +129,7 @@ hacking-citation/
 
 ```bash
 python3 serve.py          # then open http://localhost:8080/
-node tests/run.mjs        # 55 tests
+node tests/run.mjs        # 56 tests
 ```
 
 On macOS, `./start.command` starts the server and opens the browser, and `./stop.command` stops it. The tests

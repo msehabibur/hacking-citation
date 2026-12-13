@@ -9,7 +9,7 @@
  * database records or two affiliations is listed once.
  */
 (function () {
-  const BIG_TEAM = 30;      // above this many authors a paper adds no coauthor-to-coauthor links
+  const BIG_TEAM = 30;      // above this many authors a paper adds no coauthors and no coauthor links
   const GRAPH_NODES = 40;   // coauthors drawn in the network
   const KEYWORD_NODES = 24; // keywords drawn in the keyword map
   const PAPER_NODES = 40;   // papers drawn in the paper graph
@@ -73,6 +73,17 @@
    *
    * @returns {{groups: Array, owner: object|null}}
    */
+  /**
+   * The papers whose authors are counted as coauthors. A paper with more than BIG_TEAM
+   * authors, such as a consortium or hackathon report, is left out, unless every paper is
+   * that large.
+   */
+  function coauthorPapers(project) {
+    const all = includedPapers(project);
+    const small = all.filter((p) => p.authors.length <= BIG_TEAM);
+    return small.length ? small : all;
+  }
+
   function people(project) {
     const N = window.Names;
     const parent = new Map();
@@ -82,7 +93,7 @@
 
     // Step 1: one key per entry, joined through the identifiers.
     const entries = [];
-    for (const paper of includedPapers(project)) {
+    for (const paper of coauthorPapers(project)) {
       const orcidUse = new Map();
       for (const a of paper.authors) if (a && a.orcid) orcidUse.set(a.orcid, (orcidUse.get(a.orcid) || 0) + 1);
       for (const a of paper.authors) {
@@ -661,8 +672,10 @@
     const institutions = new Map(), countries = new Map();
     for (const x of people) { tally(institutions, x.affiliation); tally(countries, x.country); }
     const years = papers.map((p) => p.year).filter(Boolean);
+    const used = new Set(coauthorPapers(project));
     return {
       papers: papers.length,
+      largePapers: papers.filter((p) => !used.has(p)).map((p) => ({ title: p.title, authors: p.authors.length })),
       firstYear: years.length ? Math.min(...years) : null,
       lastYear: years.length ? Math.max(...years) : null,
       coauthors: people,
