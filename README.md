@@ -24,46 +24,28 @@ Live app: https://msehabibur.github.io/hacking-citation/
 <br><a href="https://msehabibur.github.io/hacking-citation/stats.html">Open the dashboard</a>: visits, reports, imports and likes per day and per week.
 </p>
 
-![Walkthrough of the app on a made-up profile](assets/demo.webp)
+![Walkthrough using Habibur Rahman’s Google Scholar profile](assets/demo.webp)
 
-The recording uses a made-up profile. The sample report linked above is the Scholar profile of the author of this tool.
+This is a real run on the Google Scholar profile of the author of this tool, recorded on 13 December 2026.
 
 ## How to use
 
-There are four ways to bring a profile in. Each one ends on step 3, where the papers are reviewed. The clips use a
-made-up profile.
-
-**1. Scholar button.** Drag **Send to Citation Report** from step 1 to the bookmarks bar, open the Scholar profile
-and click the bookmark. It reads every page of the publication list in your own Scholar tab and opens the tool with
-it. Google does not let a website read a Scholar profile, so a pasted Scholar link usually fails on the hosted page.
-
-![The Scholar button: drag it to the bookmarks bar, then click it on the profile](assets/way-button.webp)
-
-**2. Copied profile page.** Open the profile, click **Show more** until all papers are listed, copy the whole page and
-paste it into the box.
-
-![The copied profile page pasted into the box](assets/way-paste.webp)
-
-**3. ORCID iD or OpenAlex link.** Paste it into the link box and click **Import**. The works are read from OpenAlex.
-
-![An ORCID iD in the link box](assets/way-orcid.webp)
-
-**4. Author name.** Names on OpenAlex that start with the typed text are listed while you type, with institution,
-works and ORCID iD.
-
-![An author name in the name finder](assets/way-name.webp)
-
-On your own computer, `python3 serve.py` also reads a pasted Scholar link.
+1. **Import** your publications using one of the four routes below.
+2. **Confirm** your name and its other spellings.
+3. **Review** the paper matches and click **Use** to accept a tentative match.
+4. **Explore** the coauthors, research areas, keyword map and paper graph.
+5. **Choose** the OpenAlex journal metric or upload an optional JCR file.
+6. **Run** the citation analysis.
+7. **Review** the results and download the PDF, Excel, CSV or evidence pack.
 
 <details>
-<summary>The steps after the import</summary>
+<summary>Four ways to import publications</summary>
 
-2. **Confirm** the name of the owner and its other spellings.
-3. **Review** the paper matches. A tentative match stays out until you click **Use**.
-4. **Coauthors and areas** are built with no input.
-5. **Impact factors** are optional: upload a journal list or use the OpenAlex metric.
-6. **Run** the analysis.
-7. **Download** the PDF, Excel, CSV and evidence pack.
+- **Scholar button.** Drag **Send to Citation Report** to the bookmarks bar, open your Scholar profile and click the bookmark.
+- **Copied profile page.** Click **Show more** until all papers are listed, then copy the entire Scholar profile page and paste it into the box.
+- **ORCID iD or OpenAlex link.** Paste your ORCID iD or OpenAlex author link into the link box and click **Import**.
+- **Author name.** Type your name and pick the OpenAlex profile with the right affiliation and paper count.
+
 </details>
 
 ## Classification
