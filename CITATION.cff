@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use this tool, please cite it as below."
+title: "Independent Citation Report"
+type: software
+authors:
+  - family-names: Rahman
+    given-names: Md Habibur
+version: 1.5.0
+license: MIT
+repository-code: "https://github.com/msehabibur/hacking-citation"
+url: "https://msehabibur.github.io/hacking-citation/"
