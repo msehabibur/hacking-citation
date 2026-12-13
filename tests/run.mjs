@@ -726,6 +726,68 @@ test('independence: citations of every record of a paper are read and counted on
   assert.equal(out.incomplete.length, 0);
 });
 
+test('independence: several profile entries of one paper are counted once', async () => {
+  const win = loadApp();
+  const W = (n) => `https://openalex.org/W${n}`;
+  const entry = (id, title, scholarCitedBy, work, extra = {}) => ({ id, title, scholarCitedBy, include: true, authorsVerified: true,
+    openalexId: W(work), oaCitedBy: 5, authors: [{ name: 'Jane Q. Example' }], ...extra });
+  // A profile as Google Scholar lists it: the main entry, two cut copies of it,
+  // a journal paper next to its preprint entry, and one more paper.
+  const papers = () => [
+    entry('p1', 'Machine learning in materials informatics: recent applications and prospects', 2237, 100),
+    entry('p2', 'Machine learning in materials informatics: recent applications and prospects. npj Computat', 95, 100),
+    entry('p3', 'Machine learning in materials informatics: recent applications and prospects. Np', 10, 100),
+    entry('p4', 'Accelerating defect predictions in semiconductors using graph neural networks', 59, 200, { versions: [{ openalexId: W(201), citedByCount: 2 }] }),
+    entry('p5', 'Accelerating Defect Predictions in Semiconductors Using Graph Neural Networks', 0, 201),
+    entry('p6', 'Another paper', 7, 300),
+  ];
+  const citing = (n) => ({ openalexId: `C${n}`, doi: `10.5555/c${n}`, title: `Citing ${n}`, year: 2024, authors: [{ name: 'Bob Lee' }] });
+  const lists = { [W(100)]: [1, 2, 3, 4, 5], [W(200)]: [6, 7], [W(201)]: [7, 8], [W(300)]: [9] };
+  const asked = [];
+  win.OpenAlex.getCitingWorks = async (id, opts) => {
+    asked.push(id);
+    const list = lists[id].map(citing);
+    opts.onPage(list);
+    return { total: list.length, fetched: list.length };
+  };
+
+  const project = { papers: papers(), aliases: [] };
+  assert.equal(win.Resolver.linkDuplicates(project.papers), 3);
+  assert.equal(project.papers[1].duplicateOf, 'p1');                 // the entry with the most Scholar citations is kept
+  assert.equal(project.papers[2].duplicateOf, 'p1');
+  assert.equal(project.papers[4].duplicateOf, 'p4');
+  assert.equal(project.papers[0].duplicateOf, undefined);
+  const out = await win.Independence.analyze(project, { autoImpact: false });
+  assert.deepEqual([...asked], [W(100), W(200), W(201), W(300)]);    // each record is read once
+  assert.equal(out.citations.length, 9);                             // 5 + 3 + 1, where reading every entry gave 21
+  assert.equal(out.analyzedPaperCount, 3);
+  const row = out.perPaper.find((r) => r.paperId === 'p1');
+  assert.equal(row.total, 5);
+  assert.equal(row.scholarCitedBy, 2342);                            // Scholar's count for the paper is the sum of its entries
+  assert.equal(win.Profile.build(project).papers, 3);
+
+  // A result saved before the entries were joined is put right without a new fetch.
+  const old = { papers: papers(), aliases: [] };
+  const rec = (paperId, n) => ({ id: `${paperId}-${n}`, citedPaperId: paperId, citingTitle: `Citing ${n}`, doi: `10.5555/c${n}`, year: 2024,
+    citingAuthors: ['Bob Lee'], citingAuthorObjs: [{ name: 'Bob Lee' }], classification: 'independent', sharedAuthors: [] });
+  const saved = [
+    ...[1, 2, 3, 4, 5].flatMap((n) => [rec('p1', n), rec('p2', n), rec('p3', n)]),
+    ...[6, 7, 8].map((n) => rec('p4', n)), ...[7, 8, 10].map((n) => rec('p5', n)), rec('p6', 9),
+  ];
+  assert.equal(saved.length, 22);
+  const fixed = win.Independence.reclassify(old, saved, null, ['p1', 'p2', 'p3', 'p4', 'p5', 'p6']);
+  assert.equal(fixed.citations.length, 10);                          // C10 was only under the preprint entry and moves to the paper
+  assert.equal(fixed.citations.filter((c) => c.citedPaperId === 'p4').length, 4);
+  assert.equal(fixed.citations.some((c) => ['p2', 'p3', 'p5'].includes(c.citedPaperId)), false);
+  assert.equal(fixed.analyzedPaperCount, 3);
+
+  // Unticking the kept entry frees the next one.
+  old.papers[0].include = false;
+  win.Resolver.linkDuplicates(old.papers);
+  assert.equal(old.papers[1].duplicateOf, undefined);
+  assert.equal(old.papers[2].duplicateOf, 'p2');
+});
+
 /* ---------------- profile.js ---------------- */
 test('profile: one person with two records, a short form or a new affiliation is listed once', () => {
   const win = loadApp();

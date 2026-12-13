@@ -91,7 +91,14 @@
     return `<div class="pversions muted">Also read: ${fmtInt(v.length)} other OpenAlex record(s) of this paper (${items.join('; ')}).</div>`;
   }
 
-  function paperCard(pp) {
+  /** A second profile entry of a paper that is already in the list. */
+  function duplicateLine(pp, byId) {
+    const main = pp.duplicateOf && byId.get(pp.duplicateOf);
+    if (!main) return '';
+    return `<div class="pversions muted">Same paper as “${esc(main.canonicalTitle || main.title)}” on this profile. Its citing papers are counted once, with that entry. If this is another paper, click Set DOI.</div>`;
+  }
+
+  function paperCard(pp, byId) {
     const authorList = (pp.authors || []).map((a) => a.name);
     const authors = authorList.length > 40
       ? `${authorList.slice(0, 40).join(', ')} and ${fmtInt(authorList.length - 40)} more`
@@ -124,7 +131,7 @@
                 : 'No verified author list yet. Click “Resolve all author lists”.'}</em>`}</span>
           </span>
         </label>
-        ${versionsLine(pp)}
+        ${pp.duplicateOf ? duplicateLine(pp, byId) : versionsLine(pp)}
         <div class="pactions">
           ${pp.searchSkipped && !pp.authorsVerified ? `<button class="btn ghost" data-action="find-paper" data-id="${pp.id}" title="Search OpenAlex by title (10 calls)">Find</button>` : ''}
           <button class="btn ghost" data-action="set-doi" data-id="${pp.id}" title="Set DOI and re-resolve">Set DOI</button>
@@ -147,6 +154,9 @@
       return;
     }
     if (tools) tools.hidden = p.papers.length <= 12;
+    // Several profile entries of one paper are found here, after every change of the list.
+    const twice = window.Resolver.linkDuplicates(p.papers);
+    const byId = new Map(p.papers.map((x) => [x.id, x]));
     const q = paperView.q.trim().toLowerCase();
     const review = (x) => x.resolveStatus !== 'resolved';
     const list = p.papers.filter((x) => (paperView.only !== 'review' || review(x))
@@ -157,9 +167,9 @@
     const count = $('#paperCount');
     if (count) {
       count.textContent = `${fmtInt(p.papers.length)} papers, ${fmtInt(p.papers.length - nReview)} resolved` +
-        (nReview ? `, ${fmtInt(nReview)} to review` : '');
+        (nReview ? `, ${fmtInt(nReview)} to review` : '') + (twice ? `, ${fmtInt(twice)} second entries of a paper` : '');
     }
-    el.innerHTML = (shown.map(paperCard).join('') || '<p class="muted">No papers match.</p>') +
+    el.innerHTML = (shown.map((x) => paperCard(x, byId)).join('') || '<p class="muted">No papers match.</p>') +
       (list.length > PAPERS_PER_PAGE ? pagerHtml(list.length, paperView.page, PAPERS_PER_PAGE, 'papers') : '');
   }
 
@@ -308,7 +318,7 @@
     const p = window.Store.get();
     const clusters = pooledCoauthors();
     const proj = window.Store.get();
-    const included = proj.papers.filter((x) => x.include);
+    const included = proj.papers.filter(window.Util.counted);
     const resolved = included.filter((x) => x.authorsVerified && (x.authors || []).length);
     if (!clusters.length) {
       if (!included.length) {
@@ -398,7 +408,8 @@
 
   function renderPreflight() {
     const p = window.Store.get();
-    const included = p.papers.filter((x) => x.include);
+    window.Resolver.linkDuplicates(p.papers);
+    const included = p.papers.filter(window.Util.counted);
     const ready = included.filter((x) => x.authorsVerified && x.openalexId);
     const open = included.filter((x) => !(x.authorsVerified && x.openalexId));
     // A paper with no citations on Scholar adds nothing to the count either way.
@@ -478,27 +489,47 @@
     if (!p.papers.some((x) => x.scholarAuthors)) return null;   // the list did not come from Scholar
     const found = new Map(((a.summary && a.summary.perPaper) || a.perPaper || []).map((r) => [r.paperId, r.total]));
     const done = new Set(a.donePaperIds || []);
-    const out = { scholar: 0, found: 0, papers: 0, unmatchedPapers: 0, unmatchedCites: 0 };
+    const out = { scholar: 0, found: 0, papers: 0, entries: 0, unmatchedPapers: 0, unmatchedCites: 0, over: [] };
+    const byId = new Map(p.papers.map((x) => [x.id, x]));
+    const scholarOf = new Map();   // kept entry -> Scholar citations of all its entries
     for (const x of p.papers) {
       if (!x.include || typeof x.scholarCitedBy !== 'number') continue;
-      const matched = !!(x.authorsVerified && x.openalexId);
-      if (matched && (!done.size || done.has(x.id))) {
-        out.papers++; out.scholar += x.scholarCitedBy; out.found += found.get(x.id) || 0;
+      // Scholar splits the citations of one paper over its profile entries: they are
+      // added up, and the paper is counted once.
+      const main = x.duplicateOf ? byId.get(x.duplicateOf) : x;
+      if (!main) continue;
+      const matched = !!(main.authorsVerified && main.openalexId);
+      if (matched && (!done.size || done.has(main.id))) {
+        out.scholar += x.scholarCitedBy; out.entries++;
+        scholarOf.set(main, (scholarOf.get(main) || 0) + x.scholarCitedBy);
+        if (main === x) { out.papers++; out.found += found.get(x.id) || 0; }
       } else if (!matched && x.scholarCitedBy > 0) {
         out.unmatchedPapers++; out.unmatchedCites += x.scholarCitedBy;
       }
     }
+    // A paper with far more citing papers than Scholar shows is probably matched to another work.
+    for (const [x, scholar] of scholarOf) {
+      const n = found.get(x.id) || 0;
+      if (n > 2 * scholar + 20) out.over.push({ title: x.canonicalTitle || x.title, scholar, found: n });
+    }
+    out.over.sort((a, b) => (b.found - b.scholar) - (a.found - a.scholar));
     return out.papers ? out : null;
   }
 
   function coverageNote(p, a) {
     const c = coverage(p, a);
     if (!c) return '';
-    const parts = [`Google Scholar shows <strong>${fmtInt(c.scholar)}</strong> citations for the ${fmtInt(c.papers)} papers analysed here. ` +
+    const parts = [`Google Scholar shows <strong>${fmtInt(c.scholar)}</strong> citations for the ${fmtInt(c.papers)} papers analysed here` +
+      (c.entries > c.papers ? `, which the profile lists as ${fmtInt(c.entries)} entries` : '') + '. ' +
       `This report found <strong>${fmtInt(c.found)}</strong> citing papers with an author list.`];
     if (c.found < c.scholar) {
       parts.push('Scholar also counts theses, reports, books and web copies that have no record in OpenAlex, so their authors cannot be checked. ' +
         'Tick Semantic Scholar in step 6 to add citing papers that OpenAlex lacks.');
+    }
+    if (c.over.length) {
+      parts.push(`For ${fmtInt(c.over.length)} paper(s) this report found far more citing papers than Scholar shows, which can mean a wrong match: ` +
+        c.over.slice(0, 3).map((o) => `“${esc(o.title)}” (found ${fmtInt(o.found)}, Scholar ${fmtInt(o.scholar)})`).join('; ') +
+        '. Check them in step 3 and correct the match with Set DOI.');
     }
     if (c.unmatchedPapers) {
       parts.push(`<strong>${fmtInt(c.unmatchedCites)}</strong> more Scholar citations belong to ${fmtInt(c.unmatchedPapers)} paper(s) with no OpenAlex match. ` +

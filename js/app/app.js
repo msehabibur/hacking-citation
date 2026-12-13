@@ -5,7 +5,7 @@
 (function () {
   const { $, $$, toast, setStep, markStepDone, status } = window.UI;
   const Store = window.Store;
-  const { uid, AppConfig, nowIso, fmtInt, debounce } = window.Util;
+  const { uid, AppConfig, nowIso, fmtInt, debounce, counted } = window.Util;
 
   /* ---------- anonymous usage events (GoatCounter) ---------- */
   // Counts milestones only — no personal data, no cookies. Fails silently if
@@ -113,7 +113,14 @@
     // Restore step badges if data exists
     if (p.papers.length) { markStepDone(1); }
     if (p.meta.authorConfirmedName) markStepDone(2);
-    if (p.analysis) { markStepDone(6); refreshResults(); }
+    if (p.analysis) {
+      // A result saved before several profile entries of one paper were joined counts
+      // their citations more than once; the extra records are removed here.
+      window.Resolver.linkDuplicates(p.papers);
+      const byId = new Map(p.papers.map((x) => [x.id, x]));
+      if ((p.analysis.citations || []).some((c) => (byId.get(c.citedPaperId) || {}).duplicateOf)) reclassifyNow(true);
+      markStepDone(6); refreshResults();
+    }
     // A saved analysis opens on its results, so a long run is found again at once.
     setStep(p.analysis ? 7 : 1);
     // Write pending changes when the tab is hidden or closed.
@@ -489,15 +496,17 @@
     };
     setProg(`Finding author lists (0 of ${fmtInt(targets.length)})`);
     await resolveWithRetry(targets, drive, setProg);
-    const ok = p.papers.filter((x) => x.include && x.authorsVerified && x.openalexId).length;
+    const twice = window.Resolver.linkDuplicates(p.papers);
+    const ok = p.papers.filter((x) => counted(x) && x.authorsVerified && x.openalexId).length;
     Store.log('resolve', `Auto-resolved ${targets.length} papers (${ok} with verified authors + OpenAlex id)`);
     Store.autosave();
     window.UI.renderPapers();
     window.UI.renderCoauthors();
     window.UI.renderPreflight();
     markStepDone(3);
-    const all = p.papers.filter((x) => x.include).length;
+    const all = p.papers.filter(counted).length;
     setProg(`${fmtInt(ok)} of ${fmtInt(all)} papers have a verified author list.` +
+      (twice ? ` ${fmtInt(twice)} more profile entries are second entries of these papers and are counted with them.` : '') +
       (ok < all ? ' The others are marked in the list below.' : ''));
     toast(`${fmtInt(ok)} papers resolved. Review them, then continue to coauthors.`);
   }
@@ -575,7 +584,7 @@
       Store.log('resolve', `Resolved ${targets.length} papers against OpenAlex/Crossref`);
       Store.autosave();
       window.UI.renderPapers(); window.UI.renderCoauthors();
-      const ok = p.papers.filter((x) => x.include && x.authorsVerified && x.openalexId).length;
+      const ok = p.papers.filter((x) => counted(x) && x.authorsVerified && x.openalexId).length;
       say(`${fmtInt(ok)} papers resolved.`);
       $('#resolveBtn').disabled = false;
       markStepDone(3);
@@ -812,7 +821,8 @@
   }
   async function runAnalysis() {
     const p = Store.get();
-    const ready = p.papers.filter((x) => x.include && x.authorsVerified && x.openalexId);
+    window.Resolver.linkDuplicates(p.papers);
+    const ready = p.papers.filter((x) => counted(x) && x.authorsVerified && x.openalexId);
     if (!ready.length) return toast('No resolved papers with an OpenAlex id to analyze. Resolve papers in step 3 first.');
     const box = $('#runProgress'); box.hidden = false;
     $('#runBtn').disabled = true;
@@ -870,6 +880,29 @@
   /* ---------- step 7: results ---------- */
   let currentTab = 'all';
   let tablePage = 0;
+  /**
+   * Classify the stored citations again without fetching: after edits to aliases,
+   * author lists or the paper list, and (quiet) when a saved result still counts
+   * several profile entries of one paper.
+   */
+  function reclassifyNow(quiet) {
+    const p = Store.get();
+    if (!p.analysis) return toast('Run the analysis first.');
+    const r = window.Independence.reclassify(p, p.analysis.citations, Store.getImpactIndex(), p.analysis.donePaperIds);
+    p.analysis.citations = r.citations;
+    p.analysis.perPaper = r.perPaper;
+    p.analysis.skipped = r.skipped;
+    p.analysis.analyzedPaperCount = r.analyzedPaperCount;
+    p.analysis.summary = r.summary;
+    p.analysis.reclassifiedAt = r.runAt;
+    if (Store.getImpactIndex()) p.analysis.impactSource = Store.getImpactIndex().source;
+    Store.log('reclassify', quiet ? 'Joined several profile entries of one paper (no refetch)' : 'Reclassified citations after edits (no refetch)');
+    Store.markCitationsDirty();
+    if (quiet) return;
+    refreshResults();
+    toast('Reclassified with current aliases / author lists.');
+  }
+
   function wireResults() {
     $('#dlCsv').addEventListener('click', () => { track('download-csv'); window.Exports.exportCsv(Store.get()); });
     $('#dlXlsx').addEventListener('click', () => { track('download-excel'); window.Exports.exportExcel(Store.get()); });
@@ -878,21 +911,7 @@
     $('#dlPieChart').addEventListener('click', () => { track('download-piechart'); window.Evidence.downloadPieChart(Store.get()); });
     $('#dlExamples').addEventListener('click', () => { track('download-examples'); window.Evidence.downloadExamplesShortlist(Store.get()); });
     $('#reanalyzeBtn').addEventListener('click', () => { setStep(6); });
-    $('#reclassifyBtn').addEventListener('click', () => {
-      const p = Store.get();
-      if (!p.analysis) return toast('Run the analysis first.');
-      const r = window.Independence.reclassify(p, p.analysis.citations, Store.getImpactIndex(), p.analysis.donePaperIds);
-      p.analysis.citations = r.citations;
-      p.analysis.perPaper = r.perPaper;
-      p.analysis.skipped = r.skipped;
-      p.analysis.analyzedPaperCount = r.analyzedPaperCount;
-      p.analysis.summary = r.summary;
-      p.analysis.reclassifiedAt = r.runAt;
-      if (Store.getImpactIndex()) p.analysis.impactSource = Store.getImpactIndex().source;
-      Store.log('reclassify', 'Reclassified citations after edits (no refetch)');
-      Store.markCitationsDirty(); refreshResults();
-      toast('Reclassified with current aliases / author lists.');
-    });
+    $('#reclassifyBtn').addEventListener('click', () => reclassifyNow(false));
     // Semantic Scholar key + institutional proxy (persisted in localStorage).
     const s2 = $('#s2KeyInput'); if (s2) {
       s2.value = localStorage.getItem('icr_s2_key') || '';

@@ -14,7 +14,7 @@ const AppConfig = {
   openAlexApiKey: '',     // optional free OpenAlex api_key (from localStorage)
   s2ApiKey: '',           // optional Semantic Scholar API key (from localStorage)
   institutionalProxy: '', // optional EZproxy prefix for one-click full-text access
-  version: '1.5.1',
+  version: '1.5.2',
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -323,8 +323,11 @@ function escapeHtml(s) {
     .replace(/'/g, '&#39;');
 }
 
+/** A paper that counts: ticked in step 3, and no second entry of another paper (see Resolver.linkDuplicates). */
+function counted(p) { return !!(p && p.include && !p.duplicateOf); }
+
 window.Util = {
-  AppConfig, sleep, fetchJSON, mapLimit, normalizeDoi, isValidDoi, normTitle,
+  AppConfig, sleep, fetchJSON, mapLimit, normalizeDoi, isValidDoi, normTitle, counted,
   titleSimilarity, normIssn, uid, nowIso, escapeHtml, cleanText, pdfSafe,
   oaBudget, resetIn, fmtInt, debounce,
 };

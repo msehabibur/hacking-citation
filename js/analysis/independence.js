@@ -18,7 +18,7 @@
  * run that stops early (daily OpenAlex budget) is resumed where it stopped.
  */
 (function () {
-  const { normalizeDoi, normTitle, mapLimit, nowIso, uid } = window.Util;
+  const { normalizeDoi, normTitle, mapLimit, nowIso, uid, counted } = window.Util;
 
   function dedupeKey(w) {
     if (w.doi) return 'doi:' + normalizeDoi(w.doi);
@@ -253,6 +253,37 @@
   }
 
   /**
+   * Citation records of a second profile entry of a paper (see
+   * Resolver.linkDuplicates) move to the entry that is kept; a citing paper
+   * that is already listed there is dropped. Nothing is fetched.
+   */
+  function foldDuplicates(papers, citations) {
+    const byId = new Map((papers || []).map((p) => [p.id, p]));
+    const mainOf = (c) => {
+      const p = byId.get(c.citedPaperId);
+      return p && p.include && p.duplicateOf ? byId.get(p.duplicateOf) : null;
+    };
+    if (!citations.some(mainOf)) return citations;
+    const key = (c) => (c.doi ? 'doi:' + normalizeDoi(c.doi) : (c.sourceUrl ? 'url:' + c.sourceUrl : 'ti:' + normTitle(c.citingTitle) + ':' + (c.year || '')));
+    const have = new Map();
+    const seenFor = (id) => { let s = have.get(id); if (!s) { s = new Set(); have.set(id, s); } return s; };
+    for (const c of citations) if (!mainOf(c)) seenFor(c.citedPaperId).add(key(c));
+    const out = [];
+    for (const c of citations) {
+      const main = mainOf(c);
+      if (main) {
+        const seen = seenFor(main.id);
+        if (seen.has(key(c))) continue;
+        seen.add(key(c));
+        c.citedPaperId = main.id;
+        c.citedPaperTitle = main.canonicalTitle || main.title;
+      }
+      out.push(c);
+    }
+    return out;
+  }
+
+  /**
    * Run the full analysis.
    * @param {object} project  the project state (papers, aliases)
    * @param {object} opts     { onProgress(phase,done,total,label), useS2, impactIndex, autoImpact,
@@ -262,8 +293,10 @@
   async function analyze(project, opts = {}) {
     const { onProgress = () => {}, useS2 = false, impactIndex = null, autoImpact = true, prior = null } = opts;
     const matcher = new window.Names.NameMatcher(project.aliases || []);
-    const papers = (project.papers || []).filter((p) => p.include && p.authorsVerified && p.openalexId);
-    const skipped = (project.papers || []).filter((p) => p.include && !(p.authorsVerified && p.openalexId));
+    // Several profile entries of one paper are read once.
+    window.Resolver.linkDuplicates(project.papers);
+    const papers = (project.papers || []).filter((p) => counted(p) && p.authorsVerified && p.openalexId);
+    const skipped = (project.papers || []).filter((p) => counted(p) && !(p.authorsVerified && p.openalexId));
 
     const citations = [];
     const done = new Set();
@@ -276,7 +309,7 @@
       const byId = new Map(papers.map((p) => [p.id, p]));
       const priorDone = new Set(prior.donePaperIds.filter((id) => byId.has(id)));
       const ctxById = new Map();
-      for (const c of prior.citations) {
+      for (const c of foldDuplicates(project.papers, prior.citations)) {
         if (!priorDone.has(c.citedPaperId)) continue;
         const paper = byId.get(c.citedPaperId);
         if (!ctxById.has(paper.id)) ctxById.set(paper.id, citedContext(paper, matcher));
@@ -514,14 +547,16 @@
    *  WITHOUT re-fetching (reuses stored citingAuthorObjs). */
   function reclassify(project, citations, impactIndex, donePaperIds) {
     const matcher = new window.Names.NameMatcher(project.aliases || []);
+    window.Resolver.linkDuplicates(project.papers);
     const paperById = {};
     for (const p of (project.papers || [])) paperById[p.id] = p;
     const ctxById = new Map();
     const activeCitations = [];
-    for (const c of citations) {
+    for (const c of foldDuplicates(project.papers, citations)) {
       const paper = paperById[c.citedPaperId];
-      // Drop citations belonging to papers the user removed or excluded in Step 3.
-      if (paper && !paper.include) continue;
+      // Drop citations belonging to papers the user removed or excluded in Step 3,
+      // and to a second profile entry of a paper that is already counted.
+      if (paper && !counted(paper)) continue;
       if (paper) {
         if (!ctxById.has(paper.id)) ctxById.set(paper.id, citedContext(paper, matcher));
         reclassifyRecord(c, paper, matcher, ctxById.get(paper.id));
@@ -530,9 +565,9 @@
       assignCategory(c);
       activeCitations.push(c);
     }
-    const skipped = (project.papers || []).filter((p) => p.include && !(p.authorsVerified && p.openalexId));
+    const skipped = (project.papers || []).filter((p) => counted(p) && !(p.authorsVerified && p.openalexId));
     const perPaper = rebuildPerPaper(project, activeCitations, donePaperIds ? new Set(donePaperIds) : null);
-    const analyzedPaperCount = (project.papers || []).filter((p) => p.include && p.authorsVerified && p.openalexId
+    const analyzedPaperCount = (project.papers || []).filter((p) => counted(p) && p.authorsVerified && p.openalexId
       && (!donePaperIds || donePaperIds.includes(p.id))).length;
     return {
       citations: activeCitations,
@@ -547,10 +582,16 @@
   /** Per-paper counts. `done` (a Set of paper ids) limits zero-citation rows to papers that were read. */
   function rebuildPerPaper(project, citations, done) {
     const byId = {};
+    // Scholar splits the citations of a paper over its entries; the kept entry shows their sum.
+    const extra = {};
     for (const p of (project.papers || [])) {
-      if (!p.include) continue;
+      if (p.include && p.duplicateOf && typeof p.scholarCitedBy === 'number') extra[p.duplicateOf] = (extra[p.duplicateOf] || 0) + p.scholarCitedBy;
+    }
+    for (const p of (project.papers || [])) {
+      if (!counted(p)) continue;
       byId[p.id] = { paperId: p.id, title: p.canonicalTitle || p.title, year: p.year,
-        total: 0, independent: 0, dependent: 0, unverified: 0, scholarCitedBy: p.scholarCitedBy,
+        total: 0, independent: 0, dependent: 0, unverified: 0,
+        scholarCitedBy: extra[p.id] ? (p.scholarCitedBy || 0) + extra[p.id] : p.scholarCitedBy,
         _analyzed: !!(p.authorsVerified && p.openalexId) && (!done || done.has(p.id)) };
     }
     for (const c of citations) {
@@ -566,5 +607,5 @@
       .map(({ _analyzed, ...rest }) => rest);
   }
 
-  window.Independence = { analyze, computeSummary, reclassify, ifBucket, assignCategory, classifyOne, mergeCiting, citedContext };
+  window.Independence = { analyze, computeSummary, reclassify, foldDuplicates, ifBucket, assignCategory, classifyOne, mergeCiting, citedContext };
 })();

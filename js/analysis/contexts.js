@@ -35,7 +35,7 @@
   async function enrich(project, onProgress = () => {}) {
     const a = project.analysis;
     if (!a || !a.citations) throw new Error('Run the analysis first.');
-    const papers = (project.papers || []).filter((p) => p.include && p.doi);
+    const papers = (project.papers || []).filter((p) => window.Util.counted(p) && p.doi);
 
     // Index citations by cited paper for quick merge.
     const byCited = {};

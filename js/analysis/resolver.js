@@ -134,6 +134,57 @@
     return out;
   }
 
+  /** The bare OpenAlex work id of an id or its URL. */
+  function workKey(id) {
+    const m = String(id || '').match(/W\d+$/i);
+    return m ? m[0].toUpperCase() : null;
+  }
+
+  /**
+   * A Google Scholar profile can list one paper several times: a second entry
+   * with a cut title, the preprint, a conference abstract. Entries that
+   * resolve to the same OpenAlex record are one paper, and its citing papers
+   * must be counted once. The entry with the most Scholar citations stays; the
+   * others get `duplicateOf` (its id) and are left out of the analysis, and
+   * their records are read with it as versions.
+   * @returns {number} how many entries are marked as duplicates
+   */
+  function linkDuplicates(papers) {
+    const list = (papers || []).filter((p) => p.include && workKey(p.openalexId));
+    const records = (p) => [workKey(p.openalexId), ...(p.versions || []).map((v) => workKey(v.openalexId))].filter(Boolean);
+    const parent = new Map(list.map((p) => [p, p]));
+    const find = (p) => { while (parent.get(p) !== p) { parent.set(p, parent.get(parent.get(p))); p = parent.get(p); } return p; };
+    const owner = new Map();   // record id -> an entry that has it
+    for (const p of list) {
+      for (const r of records(p)) {
+        const q = owner.get(r);
+        if (q) parent.set(find(p), find(q)); else owner.set(r, p);
+      }
+    }
+    const groups = new Map();
+    for (const p of list) { const r = find(p); const g = groups.get(r); if (g) g.push(p); else groups.set(r, [p]); }
+    for (const p of (papers || [])) delete p.duplicateOf;
+    let marked = 0;
+    for (const g of groups.values()) {
+      if (g.length < 2) continue;
+      const main = g.slice().sort((x, y) => (y.scholarCitedBy || 0) - (x.scholarCitedBy || 0) || (y.oaCitedBy || 0) - (x.oaCitedBy || 0))[0];
+      const have = new Set(records(main));
+      main.versions = (main.versions || []).slice();
+      for (const p of g) {
+        if (p === main) continue;
+        p.duplicateOf = main.id;
+        marked++;
+        const own = { openalexId: p.openalexId, type: p.type || null, venue: p.venue || null, year: p.year || null,
+          citedByCount: typeof p.oaCitedBy === 'number' ? p.oaCitedBy : null };
+        for (const v of [own, ...(p.versions || [])]) {
+          const k = workKey(v.openalexId);
+          if (k && !have.has(k)) { have.add(k); main.versions.push(v); }
+        }
+      }
+    }
+    return marked;
+  }
+
   /**
    * Group a list of OpenAlex works so that records of the same paper come
    * together: the most cited record leads and the others are its versions.
@@ -401,5 +452,5 @@
     return paper;
   }
 
-  window.Resolver = { resolvePaper, resolveManual, resolveAll, chooseCandidate, buildWorkIndex, matchLocal, discoverAuthorIndex, searchAllowance, findVersions, groupVersions };
+  window.Resolver = { resolvePaper, resolveManual, resolveAll, chooseCandidate, buildWorkIndex, matchLocal, discoverAuthorIndex, searchAllowance, findVersions, groupVersions, linkDuplicates };
 })();

@@ -36,12 +36,13 @@ A record with tens of thousands of citations is read in pages of 200 citing pape
 - The project is saved in the browser, and a saved analysis opens on its results after a reload.
 - The result tables show 100 rows per page. The Excel file keeps all citations on one sheet above 20,000 rows, and the PDF lists the first 1,500 rows of each table.
 
-## Why the count can be lower than on Google Scholar
+## Why the count can differ from Google Scholar
 
 | Cause | What the tool does |
 | --- | --- |
 | Google Scholar indexes more documents than any other source. In a comparison of six sources it found 88% of all citations, many of them in no other source [1]. A citing document with no record in OpenAlex has no author list to check. | The results page shows the Scholar total next to the number found. Ticking Semantic Scholar in step 6 adds citing papers that OpenAlex lacks. |
 | OpenAlex can hold a preprint and its conference or journal version as two records, each with its own citing papers. | All records of a paper are read, and a citing paper found under two records is counted once. |
+| A Scholar profile can list one paper in several entries: a second entry with a cut title, the preprint, a conference abstract. Scholar splits the citations of the paper over these entries. | Entries that resolve to the same OpenAlex record are one paper. Its citing papers are counted once, and step 3 marks the other entries as "Same paper as". The results page warns when a paper has far more citing papers than Scholar shows. |
 | A conference paper or preprint with no DOI may have no match in Crossref. | Papers are matched against the author's own works in OpenAlex first, which include conference papers and preprints. A paper that still has no match is listed in step 3 with **Find** and **Set DOI**. |
 
 [1] A. Martín-Martín, M. Thelwall, E. Orduna-Malea and E. Delgado López-Cózar, Scientometrics 126, 871 (2021). https://doi.org/10.1007/s11192-020-03690-4
@@ -105,7 +106,7 @@ On macOS, `./start.command` starts the server and opens the browser, and `./stop
 node tests/run.mjs
 ```
 
-The suite has 41 tests and needs only Node. It includes a record of 50,000 citations read with a key and without one.
+The suite has 42 tests and needs only Node. It includes a record of 50,000 citations read with a key and without one.
 
 ## License
 

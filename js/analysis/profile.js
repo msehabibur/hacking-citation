@@ -19,7 +19,7 @@
   }
 
   function includedPapers(project) {
-    return (project.papers || []).filter((p) => p.include && (p.authors || []).length);
+    return (project.papers || []).filter((p) => window.Util.counted(p) && (p.authors || []).length);
   }
 
   /** A test for "this author is the profile owner", by name form. */
@@ -266,7 +266,7 @@
     const fields = new Map(), subfields = new Map(), topics = new Map();
     let tagged = 0, untagged = 0;
     for (const p of (project.papers || [])) {
-      if (!p.include) continue;
+      if (!window.Util.counted(p)) continue;
       if (!p.topic) { untagged++; continue; }
       tagged++;
       tally(fields, p.topic.field); tally(subfields, p.topic.subfield); tally(topics, p.topic.topic);
