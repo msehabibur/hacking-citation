@@ -1,10 +1,12 @@
 /*
  * scholar.js — Google Scholar profile ingestion.
  *
- * Because GitHub Pages is static and Google Scholar blocks cross-origin
- * browser requests (no CORS) and serves CAPTCHAs to bots, the RELIABLE path is
- * to parse a locally-saved copy of the profile page. We also offer an
- * experimental CORS-proxy fetch that frequently fails — clearly labelled.
+ * Three ways in, tried in this order by the app:
+ *   1. the profile link: fetched through serve.py when the app runs locally
+ *      (the request then leaves from the user's own address), otherwise
+ *      through public relays, which Google often answers with a robot check;
+ *   2. the copied profile page pasted into the app, which always works;
+ *   3. the author's name, looked up on OpenAlex (handled in app.js).
  *
  * Scholar is used ONLY to obtain the initial publication list (titles, years,
  * Scholar cited-by counts). Author lists for the independence analysis are
@@ -173,12 +175,11 @@
     // serve.py (fetches from your own IP — most reliable). On github.io this
     // path 404s and is skipped, falling through to the public routes below.
     list.push((u) => ({ url: `/proxy?url=${encodeURIComponent(u)}` }));
-    // Public routes (best-effort; Google blocks them intermittently).
-    list.push((u) => ({ url: `https://r.jina.ai/${u}`, headers: { 'X-Return-Format': 'html' } }));
-    list.push((u) => ({ url: `https://proxy.cors.sh/${u}` }));
-    list.push((u) => ({ url: `https://api.codetabs.com/v1/proxy/?quest=${encodeURIComponent(u)}` }));
+    // Public relays. Google answers them with a robot check much of the time,
+    // so they are tried together and the first real profile page is used.
     list.push((u) => ({ url: `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}` }));
-    list.push((u) => ({ url: `https://corsproxy.io/?url=${encodeURIComponent(u)}` }));
+    list.push((u) => ({ url: `https://api.codetabs.com/v1/proxy/?quest=${encodeURIComponent(u)}` }));
+    list.push((u) => ({ url: `https://r.jina.ai/${u}`, headers: { 'X-Return-Format': 'html' } }));
     return list;
   }
 
@@ -200,21 +201,21 @@
     const timer = setInterval(() => {
       if (finished) return;
       secs++;
-      onProgress(`Contacting Google Scholar… ${secs}s (trying ${builders.length} routes; ~10s max)`);
+      onProgress(`Asking Google Scholar for the profile (${secs} s)`);
     }, 1000);
     // Race all proxies at once; the first that returns real Scholar HTML wins.
     const attempts = builders.map((make) => (async () => {
       const route = make(targetUrl);
-      const res = await fetchWithTimeout(route.url, 10000, route.headers);
+      const res = await fetchWithTimeout(route.url, 20000, route.headers);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const html = await res.text();
       if (/gsc_a_tr|gsc_prf_in/.test(html)) return html;
-      throw new Error('blocked / CAPTCHA page');
+      throw new Error('robot check');
     })());
     try {
       return await Promise.any(attempts);
     } catch (e) {
-      throw new Error('all proxies failed or were blocked by Google');
+      throw new Error('Google Scholar answered with a robot check');
     } finally {
       finished = true;
       clearInterval(timer);
@@ -229,23 +230,28 @@
    */
   async function fetchProfile(profileUrl, onProgress = () => {}) {
     const userId = extractUserId(profileUrl);
-    if (!userId) throw new Error('That does not look like a Scholar profile URL. It should contain "user=…".');
+    if (!userId) throw new Error('That link has no "user=" part. Copy the address of the Scholar profile page and paste it again.');
 
     let merged = null;
     let cstart = 0;
-    for (let page = 0; page < 12; page++) {
-      onProgress(`Fetching publications ${cstart + 1}–${cstart + 100}…`);
-      let html;
-      try { html = await fetchHtml(pageUrl(userId, cstart), onProgress); }
-      catch (e) {
+    for (let page = 0; page < 40; page++) {
+      onProgress(`Reading publications ${cstart + 1} to ${cstart + 100}`);
+      let html = null;
+      // Each page gets three tries: a relay that fails once often answers the next time,
+      // and one refused page must not cut a long list short.
+      for (let attempt = 0; attempt < 3 && !html; attempt++) {
+        try { html = await fetchHtml(pageUrl(userId, cstart), onProgress); }
+        catch (e) { if (attempt < 2) await new Promise((r) => setTimeout(r, 2000)); }
+      }
+      if (!html) {
         if (page === 0) {
-          throw new Error(
-            'Google Scholar blocked the live fetch (' + (e && e.message) + '). ' +
-            'No problem — use the copy & paste box below: open your profile, press ' +
-            'Cmd/Ctrl+A then Cmd/Ctrl+C, and paste it here. That route cannot be blocked.'
-          );
+          const err = new Error('Google Scholar answered this site with a robot check, so the link could not be read here. ' +
+            'Two ways still work: copy the profile page into the box below, or type the author’s name to import the publication list from OpenAlex.');
+          err.__blocked = true;
+          throw err;
         }
-        break; // partial data from earlier pages is still usable
+        merged.partial = true; // the pages read so far are still usable
+        break;
       }
       const parsed = parseProfileHtml(html);
       if (!merged) merged = parsed;
@@ -258,8 +264,13 @@
     return merged;
   }
 
+  /** True for any address of a Scholar profile page. */
+  function isProfileUrl(text) {
+    return /^https?:\/\/scholar\.google\.[a-z.]+\/citations\?\S*user=[\w-]+\S*$/i.test(String(text || '').trim());
+  }
+
   // Backwards-compatible alias.
   const fetchViaProxy = fetchProfile;
 
-  window.Scholar = { parseProfileHtml, parseProfileText, nameVariants, toProjectPapers, fetchProfile, fetchViaProxy, extractUserId, customProxy };
+  window.Scholar = { parseProfileHtml, parseProfileText, nameVariants, toProjectPapers, fetchProfile, fetchViaProxy, extractUserId, customProxy, isProfileUrl };
 })();

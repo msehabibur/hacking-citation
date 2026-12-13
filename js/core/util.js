@@ -3,64 +3,140 @@
  * DOI normalization, title similarity, and misc formatting.
  */
 
-// A polite contact email is sent to OpenAlex/Crossref to enter their fast pool.
-// The user can override this in the UI; default is generic.
+// A contact e-mail goes to OpenAlex and Crossref with each request, as both ask.
+// The user can replace it in the UI; the default is generic.
 const AppConfig = {
   mailto: 'citation-report-tool@example.com',
   openAlexBase: 'https://api.openalex.org',
   crossrefBase: 'https://api.crossref.org',
   s2Base: 'https://api.semanticscholar.org/graph/v1',
   maxConcurrent: 4,
-  openAlexApiKey: '',     // optional OpenAlex Premium api_key (from localStorage)
+  openAlexApiKey: '',     // optional free OpenAlex api_key (from localStorage)
   s2ApiKey: '',           // optional Semantic Scholar API key (from localStorage)
   institutionalProxy: '', // optional EZproxy prefix for one-click full-text access
-  version: '1.4.0',
+  version: '1.5.0',
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Fetch JSON with basic retry/backoff on 429/5xx and network errors. */
-// Circuit breaker: once OpenAlex hard-throttles, stop hammering it for a
-// cooldown so callers fail fast (and fall back to Crossref) instead of burning
-// a minute of backoff per request. Auto-probes again after the cooldown.
+// OpenAlex bills API use against a daily budget (1 credit per list call, 10 per
+// search, single records free). Without a key the budget is 1,000 credits a day
+// shared by everyone on the same network; a free key has 10,000 of its own.
+// Every response reports what is left, and the app reads it from the headers.
 const OA_RE = /api\.openalex\.org/;
 const circuit = { oaConsec429: 0, oaCooldownUntil: 0 };
+const oaBudget = { limit: null, remaining: null, resetAt: 0, spent: false };
 
-async function fetchJSON(url, { retries = 5, headers = {}, bypassCircuit = false, quick = false } = {}) {
+function noteBudget(res) {
+  const h = res && res.headers;
+  if (!h || typeof h.get !== 'function') return;
+  const num = (k) => { const v = parseInt(h.get(k) || '', 10); return Number.isFinite(v) ? v : null; };
+  const rem = num('X-RateLimit-Remaining');
+  const lim = num('X-RateLimit-Limit');
+  const reset = num('X-RateLimit-Reset');
+  if (rem == null && lim == null) return;
+  if (rem != null) oaBudget.remaining = rem;
+  if (lim != null) oaBudget.limit = lim;
+  if (reset != null) oaBudget.resetAt = Date.now() + reset * 1000;
+  if (rem != null && rem > 0) oaBudget.spent = false;
+  if (typeof window.__budgetUpdate === 'function') window.__budgetUpdate(oaBudget);
+}
+
+/** Time until the OpenAlex budget resets (midnight UTC), as "5 h 12 min". */
+function resetIn() {
+  let ms = oaBudget.resetAt - Date.now();
+  if (!(ms > 0)) {
+    const now = new Date();
+    ms = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1) - now.getTime();
+  }
+  const min = Math.max(1, Math.round(ms / 60000));
+  return min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`;
+}
+
+async function readBody(res) {
+  try { return typeof res.json === 'function' ? await res.json() : null; } catch (_) { return null; }
+}
+
+/**
+ * Fetch JSON with retry and backoff on 429/5xx and network errors.
+ * Options: retries, headers, bypassCircuit (a user click always gets a real
+ * attempt), quick (short waits), patient (bulk paging waits out a cooldown
+ * and keeps going).
+ */
+async function fetchJSON(url, { retries = 5, headers = {}, bypassCircuit = false, quick = false, patient = false } = {}) {
   const isOA = OA_RE.test(url);
-  const circuitErr = () => { const e = new Error('OpenAlex temporarily rate-limited (cooling down)'); e.__circuit = true; return e; };
-  // User-initiated single calls set bypassCircuit so a button click always gets
-  // a real attempt; the fast-fail is only for bulk operations mid-throttle.
-  if (!bypassCircuit && isOA && Date.now() < circuit.oaCooldownUntil) throw circuitErr();
+  const circuitErr = () => { const e = new Error('OpenAlex is limiting requests for a moment'); e.__circuit = true; return e; };
+  const budgetErr = () => {
+    const e = new Error(`Today's OpenAlex budget is used up. It resets in ${resetIn()} (midnight UTC). ` +
+      (AppConfig.openAlexApiKey ? 'The work done so far is kept, so run the analysis again after the reset.'
+        : 'A free OpenAlex key gives ten times more calls a day. Add one in step 1, then run again.'));
+    e.__budget = true; e.__noRetry = true; return e;
+  };
+  const coolDown = async () => {
+    if (!isOA || bypassCircuit) return;
+    const left = circuit.oaCooldownUntil - Date.now();
+    if (left <= 0) return;
+    if (!patient) throw circuitErr();
+    await sleep(left + 250);
+  };
+  await coolDown();
   let attempt = 0;
+  let paced = 0;
   let lastErr;
   while (attempt <= retries) {
     try {
       const res = await fetch(url, { headers: { Accept: 'application/json', ...headers } });
+      if (isOA) noteBudget(res);
       if (res.status === 429 || res.status >= 500) {
+        const body = res.status === 429 ? await readBody(res) : null;
+        const reason = body && body.reason;
+        if (isOA && reason === 'daily_budget') {
+          oaBudget.spent = true; oaBudget.remaining = 0;
+          if (typeof window.__budgetUpdate === 'function') window.__budgetUpdate(oaBudget);
+          throw budgetErr();
+        }
+        const ra = parseFloat((res.headers && res.headers.get && res.headers.get('Retry-After')) || '');
+        // Pacing limits (requests per second, the first dollar of a new key):
+        // OpenAlex says how long to wait. These do not count as failures.
+        if (isOA && reason && paced < 60) {
+          paced++;
+          let wait = Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 330000) : 1500;
+          if (quick) wait = Math.min(wait, 2500);
+          if (wait >= 3000 && typeof window.__rateLimitNotify === 'function') window.__rateLimitNotify(wait, reason);
+          await sleep(wait + 100);
+          continue;
+        }
         if (res.status === 429 && isOA) {
           circuit.oaConsec429++;
-          if (circuit.oaConsec429 >= 3) circuit.oaCooldownUntil = Date.now() + 45000; // 45s breaker
+          if (circuit.oaConsec429 >= 3) circuit.oaCooldownUntil = Date.now() + 45000;
         }
-        // Honor Retry-After when present; otherwise exponential backoff.
-        // quick mode (interactive clicks) caps the wait so the UI can fall back fast.
-        const ra = parseInt(res.headers.get('Retry-After') || '', 10);
         let wait = (Number.isFinite(ra) && ra > 0) ? Math.min(ra * 1000, 30000) : Math.min(1500 * 2 ** attempt, 20000);
         if (quick) wait = Math.min(wait, 2500);
         if (res.status === 429 && typeof window.__rateLimitNotify === 'function') window.__rateLimitNotify(wait);
-        // If the breaker just tripped, stop retrying this call now (fail fast).
-        if (!bypassCircuit && isOA && Date.now() < circuit.oaCooldownUntil) throw circuitErr();
+        await coolDown();
         await sleep(wait);
         attempt++;
         continue;
       }
-      if (isOA) { circuit.oaConsec429 = 0; circuit.oaCooldownUntil = 0; } // recovered
+      if (isOA) { circuit.oaConsec429 = 0; circuit.oaCooldownUntil = 0; }
       if (!res.ok) {
-        // 404 etc. — return null so callers can treat as "not found".
+        // 404: return null so callers can treat it as "not found".
         if (res.status === 404) return null;
-        const err = new Error(`HTTP ${res.status} for ${url}`);
+        const body = isOA ? await readBody(res) : null;
+        let msg = `HTTP ${res.status} for ${url}`;
+        if (isOA && res.status === 401) {
+          msg = AppConfig.openAlexApiKey
+            ? 'OpenAlex did not accept the API key (HTTP 401). Check the key in step 1.'
+            : 'OpenAlex asks for a free API key for this request (HTTP 401). Add one in step 1.';
+        } else if (isOA && res.status === 403 && /activat/i.test(JSON.stringify(body || ''))) {
+          msg = 'This OpenAlex key is not active yet (HTTP 403). Open the e-mail from OpenAlex, click the link, then try again.';
+        } else if (body && body.message) {
+          msg = `OpenAlex: ${String(body.message).slice(0, 240)} (HTTP ${res.status})`;
+        }
+        const err = new Error(msg);
         // Permanent 4xx errors (other than 408/429) will not succeed on retry.
         if (res.status >= 400 && res.status < 500 && res.status !== 408) err.__noRetry = true;
+        if (isOA && (res.status === 401 || res.status === 403)) err.__auth = true;
         throw err;
       }
       return await res.json();
@@ -68,7 +144,7 @@ async function fetchJSON(url, { retries = 5, headers = {}, bypassCircuit = false
       if (e && (e.__circuit || e.__noRetry)) throw e;   // fast-fail
       lastErr = e;
       const wait = Math.min(1500 * 2 ** attempt, 12000);
-      await sleep(wait);
+      await sleep(quick ? Math.min(wait, 2500) : wait);
       attempt++;
     }
   }
@@ -226,6 +302,18 @@ function pdfSafe(s) {
   }).join('');
 }
 
+/** 48213 -> "48,213". */
+function fmtInt(n) {
+  const v = Number(n);
+  return Number.isFinite(v) ? v.toLocaleString('en-US') : String(n == null ? '' : n);
+}
+
+/** Run fn once the calls stop for `ms`. */
+function debounce(fn, ms = 200) {
+  let t = null;
+  return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+}
+
 function escapeHtml(s) {
   return String(s == null ? '' : s)
     .replace(/&/g, '&amp;')
@@ -238,4 +326,5 @@ function escapeHtml(s) {
 window.Util = {
   AppConfig, sleep, fetchJSON, mapLimit, normalizeDoi, isValidDoi, normTitle,
   titleSimilarity, normIssn, uid, nowIso, escapeHtml, cleanText, pdfSafe,
+  oaBudget, resetIn, fmtInt, debounce,
 };

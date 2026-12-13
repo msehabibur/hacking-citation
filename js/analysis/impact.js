@@ -132,8 +132,8 @@
       } else {
         rec.impactFactor = null;
         rec.impactFactorSource = this.isProxy
-          ? 'Unknown — no match in OpenAlex metrics'
-          : 'Unknown — no match in uploaded metrics';
+          ? 'Unknown, no match in OpenAlex metrics'
+          : 'Unknown, no match in uploaded metrics';
       }
       rec.ifBucket = window.Independence.ifBucket(rec.impactFactor);
       return rec;
@@ -146,7 +146,7 @@
    */
   async function parseFile(file, sourceLabel) {
     if (typeof XLSX === 'undefined') {
-      throw new Error('Spreadsheet library (SheetJS) not loaded — check your internet connection.');
+      throw new Error('Spreadsheet library (SheetJS) not loaded. Check your internet connection.');
     }
     const buf = await file.arrayBuffer();
     const wb = XLSX.read(buf, { type: 'array' });
@@ -168,7 +168,7 @@
       const allIssns = [...new Set([s.issn_l, ...(s.issn || [])].filter(Boolean))];
       rows.push([s.name || '', allIssns.join('; '), Math.round(s.metric * 100) / 100]);
     }
-    const idx = new ImpactIndex(rows, 'OpenAlex 2-yr mean citedness (proxy — NOT official Journal Impact Factor)');
+    const idx = new ImpactIndex(rows, 'OpenAlex 2-yr mean citedness (a proxy; this is not the official Journal Impact Factor)');
     idx.isProxy = true;
     return idx;
   }

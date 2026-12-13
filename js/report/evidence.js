@@ -36,7 +36,7 @@
   function requireAnalysis(project) {
     const cites = project.analysis && project.analysis.citations;
     if (!cites || !cites.length) {
-      alert('Run the analysis first (step 6) — the evidence pack is built from the verified classification.');
+      alert('Run the analysis first (step 6). The evidence pack is built from the verified classification.');
       return null;
     }
     return cites;
@@ -162,7 +162,7 @@ w.querySelector('[data-go]').onclick=function(){
       (m.scholarUserId ? 'https://scholar.google.com/citations?user=' + m.scholarUserId : '');
 
     const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-<title>Independent Citation Record — highlight kit — ${author}</title>
+<title>Independent citation record, highlight kit, ${author}</title>
 <style>
  body{font:15px/1.55 Arial,Helvetica,sans-serif;color:#16202a;max-width:960px;margin:24px auto;padding:0 18px}
  h1{font-size:22px;margin-bottom:2px} h2{font-size:17px;margin:26px 0 8px} .muted{color:#5a6773}
@@ -178,47 +178,47 @@ w.querySelector('[data-go]').onclick=function(){
  .done{width:18px;height:18px}
  @media print{.noprint{display:none} body{max-width:none}}
 </style></head><body>
-<h1>Independent Citation Record — highlight &amp; print kit</h1>
+<h1>Independent citation record: highlight and print kit</h1>
 <p class="muted">${author}${profileUrl ? ' · <a href="' + escapeHtml(profileUrl) + '">' + escapeHtml(profileUrl) + '</a>' : ''} · classification generated ${genDate} ·
 ${s.totalIndependent || 0} verified independent / ${s.totalVerified || 0} verified citations (${s.independentRatio != null ? Math.round(s.independentRatio * 1000) / 10 + '%' : ''} independent)</p>
 
 <div class="warn"><b>What this kit does.</b> The required record format is a PDF of each <i>real</i> Google Scholar
 “Cited by” page with the independent citations highlighted and your paper’s title at the top. This kit does not
-generate any pages — it automates the highlighting on the genuine Scholar pages using your verified
+generate any pages. It highlights the titles on the genuine Scholar pages using your verified
 classification, and you print each page yourself. The printed browser header supplies the paper title, date, and URL.</div>
 
 <h2 class="noprint">One-time setup</h2>
-<div class="step noprint"><b class="n">A</b><b>Install the highlighter:</b> drag this button to your browser’s bookmarks bar →
- <a class="bm" href="${bookmarkletHref()}">⭐ Highlight independent citations</a>
+<div class="step noprint"><b class="n">A</b><b>Install the highlighter:</b> drag this button to your browser’s bookmarks bar:
+ <a class="bm" href="${bookmarkletHref()}">Highlight independent citations</a>
  <span class="muted">(if the bookmarks bar is hidden: Cmd/Ctrl+Shift+B)</span></div>
 <div class="step noprint"><b class="n">B</b><b>Copy your highlight key:</b>
- <button class="copy" onclick="(function(btn){var txt=document.getElementById('key').textContent;function ok(){btn.textContent='✓ Copied — paste it when the bookmarklet asks';}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(ok).catch(fb);}else fb();function fb(){var ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');ok();}finally{document.body.removeChild(ta);}}})(this)">Copy highlight key</button>
- <span class="muted">The first time you click the bookmarklet on scholar.google.com it will ask you to paste this. It is stored there afterwards — one-time step.</span></div>
+ <button class="copy" onclick="(function(btn){var txt=document.getElementById('key').textContent;function ok(){btn.textContent='Copied. Paste it when the bookmarklet asks';}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(ok).catch(fb);}else fb();function fb(){var ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');ok();}finally{document.body.removeChild(ta);}}})(this)">Copy highlight key</button>
+ <span class="muted">The first time you click the bookmarklet on scholar.google.com it will ask you to paste this. It is stored there afterwards, so you paste it once.</span></div>
 
 <h2>Per-page workflow (repeat for each row below)</h2>
-<div class="step"><b class="n">1</b>Click the paper’s <b>“Cited by” page</b> link. ${rows.some((r) => r.linkIsSearch) ? 'Rows marked <i>search</i> open a Scholar search — click the result’s “Cited by N” link there first.' : ''}</div>
-<div class="step"><b class="n">2</b>Click the <b>bookmarklet</b> — independent citation titles turn <span style="background:#ff0">yellow</span>; a green bar reports how many were highlighted (the bar does not print).</div>
-<div class="step"><b class="n">3</b><b>Print to PDF</b> (Cmd/Ctrl+P → “Save as PDF”). In Chrome enable <b>More settings → Headers and footers</b> — this prints your paper’s title at the top of every page, which the required format asks for.</div>
-<div class="step"><b class="n">4</b>If there are more results pages (10 citations per page), go to the next page and repeat steps 2–3.</div>
-<div class="step"><b class="n">5</b>When all rows are done: screenshot your <a href="${escapeHtml(profileUrl || 'https://scholar.google.com')}">Scholar profile page</a> showing the total citation count (same day), then merge everything into one PDF (macOS Preview: open one PDF, View → Thumbnails, drag the others in) or a single organized .zip.</div>
+<div class="step"><b class="n">1</b>Click the paper’s <b>“Cited by” page</b> link. ${rows.some((r) => r.linkIsSearch) ? 'Rows marked <i>search</i> open a Scholar search. Click the result’s “Cited by N” link there first.' : ''}</div>
+<div class="step"><b class="n">2</b>Click the <b>bookmarklet</b>. Independent citation titles turn <span style="background:#ff0">yellow</span>; a green bar reports how many were highlighted (the bar does not print).</div>
+<div class="step"><b class="n">3</b><b>Print to PDF</b> (Cmd/Ctrl+P, then “Save as PDF”). In Chrome enable <b>More settings, Headers and footers</b>. This prints your paper’s title at the top of every page, which the required format asks for.</div>
+<div class="step"><b class="n">4</b>If there are more results pages (10 citations per page), go to the next page and repeat steps 2 and 3.</div>
+<div class="step"><b class="n">5</b>When all rows are done: screenshot your <a href="${escapeHtml(profileUrl || 'https://scholar.google.com')}">Scholar profile page</a> showing the total citation count (same day), then merge everything into one PDF (macOS Preview: open one PDF, View, Thumbnails, drag the others in) or a single organized .zip.</div>
 <div class="warn">Highlight only English-language citations unless you will provide certified translations. If a
 non-English citation is highlighted by the tool and you do not plan to translate it, print that page without
 clicking the bookmarklet and highlight the remaining titles manually, or simply exclude it and adjust the count
 you report.</div>
 
-<h2>Checklist — every cited paper with citations (${rows.length} papers, ${s.totalIndependent || 0} independent citations)</h2>
-<table><thead><tr><th class="done noprint">✓</th><th>#</th><th>Your paper</th><th>Year</th><th>Indep.</th><th>Total</th><th>Est. pages</th><th>“Cited by” page</th></tr></thead><tbody>
+<h2>Checklist of every cited paper with citations (${rows.length} papers, ${s.totalIndependent || 0} independent citations)</h2>
+<table><thead><tr><th class="done noprint">Done</th><th>#</th><th>Your paper</th><th>Year</th><th>Indep.</th><th>Total</th><th>Est. pages</th><th>“Cited by” page</th></tr></thead><tbody>
 ${rows.map((r, i) => `<tr>
  <td class="noprint"><input type="checkbox" class="done"></td><td>${i + 1}</td>
  <td>${escapeHtml(r.title)}<details><summary>${r.titles.length} independent titles (cross-check)</summary><ol>${r.titles.map((t) => '<li>' + escapeHtml(t) + '</li>').join('')}</ol></details></td>
  <td>${r.year || ''}</td><td><b>${r.independent}</b></td><td>${r.total}</td>
  <td>~${Math.max(1, Math.ceil((r.scholarCitedBy || r.total) / 10))}</td>
- <td><a href="${escapeHtml(r.link)}" target="_blank" rel="noopener">${r.linkIsSearch ? 'search ↗' : 'open ↗'}</a></td>
+ <td><a href="${escapeHtml(r.link)}" target="_blank" rel="noopener">${r.linkIsSearch ? 'search' : 'open'}</a></td>
 </tr>`).join('')}
 </tbody></table>
 
 <p class="muted" style="margin-top:18px">Generated by the Independent Citation Report tool v${util().AppConfig.version} on ${genDate}.
-The classification behind the highlighting is fully audited (OpenAlex/Crossref author lists — see the main PDF/Excel report).
+The classification behind the highlighting is fully audited (OpenAlex and Crossref author lists; see the main PDF and Excel report).
 Checkboxes are for your own tracking and are not saved.</p>
 <script type="application/json" id="key">${keyJson}</script>
 </body></html>`;
@@ -253,7 +253,7 @@ Checkboxes are for your own tracking and are not saved.</p>
     ctx.fillText('Independent vs. dependent citations', 40, 52);
     ctx.font = '16px Arial'; ctx.fillStyle = '#5a6773';
     const genDate = ((project.analysis && project.analysis.runAt) || util().nowIso()).slice(0, 10);
-    ctx.fillText(`${m.authorConfirmedName || ''} — generated ${genDate} · Independent Citation Report v${util().AppConfig.version}`, 40, 78);
+    ctx.fillText(`${m.authorConfirmedName || ''} · generated ${genDate} · Independent Citation Report v${util().AppConfig.version}`, 40, 78);
 
     const nonZero = slices.filter((sl) => sl.value > 0);
     let a0 = -Math.PI / 2;
@@ -350,7 +350,7 @@ Checkboxes are for your own tracking and are not saved.</p>
  <div class="rank">#${i + 1}</div>
  <div class="body">
   <div class="bucket">${escapeHtml(exampleBucket(c))}</div>
-  <b>${escapeHtml(cleanText(c.citingTitle))}</b> (${c.year || 'n.d.'}) — ${escapeHtml(cleanText(c.venue || ''))}
+  <b>${escapeHtml(cleanText(c.citingTitle))}</b> (${c.year || 'n.d.'}) · ${escapeHtml(cleanText(c.venue || ''))}
   ${c.doi ? ' · <a href="https://doi.org/' + escapeHtml(c.doi) + '">doi:' + escapeHtml(c.doi) + '</a>' : ''}
   <div class="muted">cites: ${escapeHtml(cleanText(c.citedPaperTitle))}</div>
   ${why.length ? '<div class="why">Why selected: ' + escapeHtml(why.join(' · ')) + '</div>' : ''}
@@ -359,7 +359,7 @@ Checkboxes are for your own tracking and are not saved.</p>
     };
 
     const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-<title>Citation-examples shortlist — ${escapeHtml(m.authorConfirmedName || '')}</title>
+<title>Citation examples shortlist, ${escapeHtml(m.authorConfirmedName || '')}</title>
 <style>
  body{font:15px/1.55 Arial,Helvetica,sans-serif;color:#16202a;max-width:900px;margin:24px auto;padding:0 18px}
  h1{font-size:22px;margin-bottom:2px}.muted{color:#5a6773;font-size:13px}
@@ -375,10 +375,10 @@ Checkboxes are for your own tracking and are not saved.</p>
 (influential flag, methodology/result intent, citing sentences, review discussion) following the
 implemented / compared / utilized / verified rubric. Top ${ranked.length} of ${independent.length} independent citations.</p>
 ${enriched ? '' : `<div class="warn"><b>Better ranking available:</b> run “Fetch citation sentences &amp; notability” in
-step 7 first — the shortlist will then include the actual citing sentences and Semantic Scholar's intent signals.
+step 7 first. The shortlist will then include the actual citing sentences and Semantic Scholar's intent signals.
 The current ranking uses only weaker signals (review flag, citing paper's own citation count).</div>`}
 <div class="warn">Before submitting any example, open the citing paper and confirm the discussion of your work is
-substantive and positive — skip citations that mention limitations or merely list your paper as background.</div>
+substantive and positive. Skip citations that mention limitations or merely list your paper as background.</div>
 ${ranked.map(entry).join('')}
 <p class="muted">Generated by the Independent Citation Report tool v${util().AppConfig.version}.</p>
 </body></html>`;

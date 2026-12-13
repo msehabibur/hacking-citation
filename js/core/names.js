@@ -193,6 +193,27 @@ class NameMatcher {
         names: g.names || [],
       });
     }
+    // The same names come up thousands of times in one analysis, so each raw
+    // string is parsed and looked up in the alias groups only once.
+    this._parsed = new Map();
+    this._group = new Map();
+  }
+
+  _parse(raw) {
+    let p = this._parsed.get(raw);
+    if (!p) {
+      if (this._parsed.size > 500000) { this._parsed.clear(); this._group.clear(); }
+      p = parseName(raw);
+      this._parsed.set(raw, p);
+    }
+    return p;
+  }
+
+  _groupOf(raw, parsed) {
+    if (!this.groups.length) return null;
+    let g = this._group.get(raw);
+    if (g === undefined) { g = this.groupIdFor(parsed); this._group.set(raw, g); }
+    return g;
   }
 
   /** Return the alias-group id a name belongs to, or null. */
@@ -208,38 +229,67 @@ class NameMatcher {
 
   /** True if two raw name strings refer to the same person. */
   same(rawA, rawB) {
-    const a = parseName(rawA);
-    const b = parseName(rawB);
+    const a = this._parse(rawA);
+    const b = this._parse(rawB);
     if (!a.last || !b.last) return false;
 
-    const ga = this.groupIdFor(a);
-    const gb = this.groupIdFor(b);
+    const ga = this._groupOf(rawA, a);
+    const gb = this._groupOf(rawB, b);
     if (ga && gb) return ga === gb;      // both aliased: identity decided by group
-    if (ga || gb) {
-      // One is aliased. They match only if the other also maps into that group
-      // OR they heuristically match anyway.
-      return heuristicSame(a, b) || ga === gb;
-    }
     return heuristicSame(a, b);
+  }
+
+  /** Surname keys under which a name can match another one (see heuristicSame). */
+  _keys(parsed) {
+    if (!parsed.given.length) return [parsed.last];
+    return [parsed.last, `${parsed.given[parsed.given.length - 1]} ${parsed.last}`];
+  }
+
+  /**
+   * Index a name list by surname. A paper's author list is compared with the
+   * author lists of all its citing papers, and with the index each comparison
+   * looks up a few names where it used to test every pair.
+   */
+  indexNames(names) {
+    const byKey = new Map();
+    const grouped = [];
+    (names || []).forEach((raw, i) => {
+      const p = this._parse(raw);
+      if (!p.last) return;
+      for (const k of this._keys(p)) {
+        const arr = byKey.get(k);
+        if (arr) arr.push(i); else byKey.set(k, [i]);
+      }
+      if (this._groupOf(raw, p)) grouped.push(i);
+    });
+    return { names: names || [], byKey, grouped };
   }
 
   /**
    * Given two author-name lists, return the list of matched pairs
-   * [{cited, citing}]. Used to surface shared authors.
+   * [{cited, citing}]. The cited list may be an index from indexNames().
    */
   sharedAuthors(citedNames, citingNames) {
+    const idx = citedNames && citedNames.byKey ? citedNames : this.indexNames(citedNames);
+    const hits = [];
+    (citingNames || []).forEach((d, j) => {
+      const p = this._parse(d);
+      if (!p.last) return;
+      const cand = new Set();
+      for (const k of this._keys(p)) {
+        const arr = idx.byKey.get(k);
+        if (arr) for (const i of arr) cand.add(i);
+      }
+      if (idx.grouped.length && this._groupOf(d, p)) for (const i of idx.grouped) cand.add(i);
+      for (const i of cand) if (this.same(idx.names[i], d)) hits.push([i, j]);
+    });
+    hits.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
     const shared = [];
     const seen = new Set();
-    for (const c of citedNames) {
-      for (const d of citingNames) {
-        if (this.same(c, d)) {
-          const key = `${c}||${d}`;
-          if (!seen.has(key)) {
-            seen.add(key);
-            shared.push({ cited: c, citing: d });
-          }
-        }
-      }
+    for (const [i, j] of hits) {
+      const c = idx.names[i], d = citingNames[j];
+      const key = `${c}||${d}`;
+      if (!seen.has(key)) { seen.add(key); shared.push({ cited: c, citing: d }); }
     }
     return shared;
   }

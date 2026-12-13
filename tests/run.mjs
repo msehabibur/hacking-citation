@@ -42,19 +42,20 @@ function loadApp(extraGlobals = {}) {
   });
 
   const files = [
-    'js/util.js',
-    'js/names.js',
-    'js/openalex.js',
-    'js/crossref.js',
-    'js/semanticscholar.js',
-    'js/scholar.js',
-    'js/resolver.js',
-    'js/independence.js',
-    'js/impact.js',
-    'js/contexts.js',
-    'js/exports.js',
-    'js/evidence.js',
-    'js/store.js',
+    'js/core/util.js',
+    'js/core/names.js',
+    'js/sources/openalex.js',
+    'js/sources/crossref.js',
+    'js/sources/semanticscholar.js',
+    'js/sources/scholar.js',
+    'js/analysis/resolver.js',
+    'js/analysis/independence.js',
+    'js/analysis/impact.js',
+    'js/analysis/contexts.js',
+    'js/analysis/profile.js',
+    'js/report/exports.js',
+    'js/report/evidence.js',
+    'js/app/store.js',
   ];
   for (const f of files) {
     const code = fs.readFileSync(path.join(ROOT, f), 'utf8');
@@ -391,6 +392,397 @@ test('contexts: ignores empty titles and preserves existing contexts on duplicat
   assert.equal(stats.withContext, 1);
   assert.deepEqual([...project.analysis.citations[0].contexts], ['We follow their DFT setup.']);
   assert.equal(project.analysis.citations[1].notability, 'Unknown');
+});
+
+/* ---------------- large records ---------------- */
+
+/**
+ * A stand-in for the OpenAlex works list. It follows the rules of the live
+ * service: 200 results per page, page numbers reach the first 10,000 results,
+ * and cursor paging past the first page needs an API key.
+ */
+function fakeOpenAlex({ total, yearSpan = 10, dependentEvery = 10, bigTeamEvery = 0, owner = 'Jane Q. Example' }) {
+  const log = { calls: 0, pageCalls: 0, cursorCalls: 0, groupCalls: 0, singles: 0 };
+  const yearOf = (i) => 2015 + (i % yearSpan);
+  const work = (i) => {
+    const names = [`Aron${i} Kowalski${i % 4000}`, `Bea${i} Lindqvist${i % 3000}`, `Chen${i} Okafor${i % 2000}`];
+    if (dependentEvery && i % dependentEvery === 0) names.push(owner);
+    const big = bigTeamEvery && i % bigTeamEvery === 1;
+    return {
+      id: `https://openalex.org/W${1000000 + i}`,
+      doi: `https://doi.org/10.5555/citing.${i}`,
+      title: `Citing study ${i} on defect chemistry`,
+      publication_year: yearOf(i),
+      type: 'article',
+      cited_by_count: i % 300,
+      is_authors_truncated: !!big,
+      authorships: names.map((n) => ({ author: { display_name: n }, institutions: [] })),
+      primary_location: { source: { id: `https://openalex.org/S${i % 50}`, display_name: `Journal ${i % 50}`, issn_l: null, issn: [] } },
+    };
+  };
+  const json = (status, body) => ({
+    ok: status >= 200 && status < 300, status,
+    headers: { get: (h) => ({ 'x-ratelimit-limit': '1000', 'x-ratelimit-remaining': '900', 'x-ratelimit-reset': '3600' }[String(h).toLowerCase()] || null) },
+    json: async () => body,
+  });
+  const fetch = async (url) => {
+    log.calls++;
+    const u = new URL(url);
+    const single = u.pathname.match(/\/works\/W(\d+)$/);
+    if (single) {
+      log.singles++;
+      const i = Number(single[1]) - 1000000;
+      const w = work(i);
+      // The full list of a big-team paper: 150 names, the owner at position 140 on every other one.
+      const full = Array.from({ length: 150 }, (_, k) => ({ author: { display_name: k === 140 && i % 2 === 1 ? owner : `Team${k} Member${i}x${k}` } }));
+      return json(200, { id: w.id, authorships: full });
+    }
+    const filter = u.searchParams.get('filter') || '';
+    const ym = filter.match(/publication_year:(\d{4})/);
+    const ids = [];
+    for (let i = 0; i < total; i++) if (!ym || yearOf(i) === Number(ym[1])) ids.push(i);
+    if (u.searchParams.get('group_by') === 'publication_year') {
+      log.groupCalls++;
+      const counts = {};
+      for (const i of ids) counts[yearOf(i)] = (counts[yearOf(i)] || 0) + 1;
+      return json(200, { meta: { count: ids.length }, group_by: Object.entries(counts).map(([key, count]) => ({ key, count })) });
+    }
+    const per = Number(u.searchParams.get('per-page') || 25);
+    let start = 0, next = null;
+    if (u.searchParams.has('cursor')) {
+      log.cursorCalls++;
+      const cur = u.searchParams.get('cursor');
+      if (cur !== '*' && !u.searchParams.get('api_key')) return json(401, { message: 'API key required for cursor paging' });
+      start = cur === '*' ? 0 : Number(cur);
+      next = start + per < ids.length ? String(start + per) : null;
+    } else {
+      log.pageCalls++;
+      const page = Number(u.searchParams.get('page') || 1);
+      if (page * per > 10000) return json(400, { message: 'Maximum results size of 10,000 records is exceeded' });
+      start = (page - 1) * per;
+    }
+    return json(200, { meta: { count: ids.length, next_cursor: next }, results: ids.slice(start, start + per).map(work) });
+  };
+  return { fetch, log };
+}
+
+const bigPaper = () => ({
+  id: 'p1', title: 'A widely cited paper', include: true, authorsVerified: true,
+  openalexId: 'https://openalex.org/W1', authors: [{ name: 'Jane Q. Example' }, { name: 'Omar Haddad' }],
+});
+
+test('names: indexed author matching gives the same pairs as comparing every pair', () => {
+  const win = loadApp();
+  const matcher = new win.Names.NameMatcher([
+    { id: 'g1', names: ['Md Habibur Rahman', 'Habib Rahman', 'M. H. Rahman'] },
+    { id: 'g2', names: ['Xiaoli Wang', 'Shirley Wang'] },
+  ]);
+  const given = ['Ana', 'Wei', 'Md Habibur', 'J.', 'Jean-Luc', 'Shirley', 'O.', 'María José', 'K', 'Habib', 'Xiaoli', ''];
+  const family = ['Garcia-Lopez', 'Garcia Lopez', 'Lopez', 'Rahman', "O'Brien", 'Wang', 'van der Berg', 'Smith', 'Kim'];
+  const pool = [];
+  for (const g of given) for (const f of family) pool.push(`${g} ${f}`.trim());
+  pool.push('Rahman, Md Habibur', 'Wang, X.', 'Lopez, Ana Garcia', 'MH Rahman', 'A Garcia-Lopez');
+  const cited = pool.filter((_, i) => i % 3 !== 1);
+  const citing = pool.filter((_, i) => i % 2 === 0).reverse();
+  const brute = [];
+  const seen = new Set();
+  for (const c of cited) for (const d of citing) {
+    if (matcher.same(c, d) && !seen.has(`${c}||${d}`)) { seen.add(`${c}||${d}`); brute.push({ cited: c, citing: d }); }
+  }
+  const fast = matcher.sharedAuthors(cited, citing);
+  assert.ok(brute.length > 50, 'the sample must contain real matches');
+  assert.deepEqual(JSON.parse(JSON.stringify(fast)), brute);
+  assert.deepEqual(JSON.parse(JSON.stringify(matcher.sharedAuthors(matcher.indexNames(cited), citing))), brute);
+});
+
+test('openalex: pages by number without a key and by cursor with one', async () => {
+  const a = fakeOpenAlex({ total: 450 });
+  const noKey = loadApp({ fetch: a.fetch });
+  const r1 = await noKey.OpenAlex.getCitingWorks('W1');
+  assert.equal(r1.works.length, 450);
+  assert.equal(a.log.cursorCalls, 0);
+  assert.equal(a.log.pageCalls, 3);
+
+  const b = fakeOpenAlex({ total: 450 });
+  const withKey = loadApp({ fetch: b.fetch });
+  withKey.Util.AppConfig.openAlexApiKey = 'test-key';
+  const r2 = await withKey.OpenAlex.getCitingWorks('W1');
+  assert.equal(r2.works.length, 450);
+  assert.equal(b.log.pageCalls, 0);
+  assert.equal(b.log.cursorCalls, 3);
+});
+
+test('util: a spent daily budget stops at once and says when it resets', async () => {
+  let calls = 0;
+  const win = loadApp({
+    fetch: async () => {
+      calls++;
+      return { ok: false, status: 429, headers: { get: () => null },
+        json: async () => ({ error: 'Rate limit exceeded', reason: 'daily_budget' }) };
+    },
+  });
+  let err;
+  try { await win.Util.fetchJSON('https://api.openalex.org/works?filter=cites:W1', { retries: 5 }); } catch (e) { err = e; }
+  assert.ok(err && err.__budget, 'budget error expected');
+  assert.match(err.message, /resets in/);
+  assert.equal(calls, 1);
+});
+
+test('independence: 50,000 citations of one paper are read and classified with a key', async () => {
+  const fake = fakeOpenAlex({ total: 50000 });
+  const win = loadApp({ fetch: fake.fetch });
+  win.Util.AppConfig.openAlexApiKey = 'test-key';
+  const out = await win.Independence.analyze({ papers: [bigPaper()], aliases: [] }, { autoImpact: false });
+  assert.equal(out.citations.length, 50000);
+  assert.equal(out.summary.totalDependent, 5000);
+  assert.equal(out.summary.totalIndependent, 45000);
+  assert.equal(out.fetchFailed.length, 0);
+  assert.equal(out.incomplete.length, 0);
+  assert.equal(fake.log.cursorCalls, 250);
+});
+
+test('independence: 50,000 citations are read without a key by splitting the list by year', async () => {
+  const fake = fakeOpenAlex({ total: 50000 });
+  const win = loadApp({ fetch: fake.fetch });
+  const out = await win.Independence.analyze({ papers: [bigPaper()], aliases: [] }, { autoImpact: false });
+  assert.equal(out.citations.length, 50000);
+  assert.equal(out.summary.totalIndependent, 45000);
+  assert.equal(out.incomplete.length, 0);
+  assert.equal(fake.log.cursorCalls, 0);
+  assert.equal(fake.log.groupCalls, 1);
+  assert.equal(fake.log.pageCalls, 1 + 250);
+});
+
+test('independence: citing papers with more than 100 authors are checked against the full list', async () => {
+  const fake = fakeOpenAlex({ total: 40, dependentEvery: 0, bigTeamEvery: 10 });
+  const win = loadApp({ fetch: fake.fetch });
+  const out = await win.Independence.analyze({ papers: [bigPaper()], aliases: [] }, { autoImpact: false });
+  const big = out.citations.filter((c) => c.fullListChecked);
+  assert.equal(big.length, 4);                       // works 1, 11, 21, 31
+  assert.equal(fake.log.singles, 4);
+  assert.equal(big.filter((c) => c.classification === 'dependent').length, 4);   // owner sits at position 140
+  assert.equal(big[0].citingAuthorCount, 150);
+  assert.equal(out.summary.totalIndependent, 36);
+
+  // When the full list cannot be read, the citation is not counted as independent.
+  const win2 = loadApp({ fetch: fakeOpenAlex({ total: 40, dependentEvery: 0, bigTeamEvery: 10 }).fetch });
+  win2.OpenAlex.getFullAuthors = async () => null;
+  const out2 = await win2.Independence.analyze({ papers: [bigPaper()], aliases: [] }, { autoImpact: false });
+  assert.equal(out2.summary.totalUnverified, 4);
+  assert.equal(out2.summary.totalIndependent, 36);
+});
+
+test('independence: a run stopped by the budget keeps finished papers and resumes from them', async () => {
+  const win = loadApp();
+  const papers = ['p1', 'p2', 'p3'].map((id, k) => ({
+    id, title: `Paper ${k + 1}`, include: true, authorsVerified: true, openalexId: `W${k + 1}`, authors: [{ name: 'Jane Q. Example' }],
+  }));
+  const asked = [];
+  let budgetLeft = 1;
+  win.OpenAlex.getCitingWorks = async (id, opts) => {
+    asked.push(id);
+    if (budgetLeft-- <= 0) { const e = new Error("Today's OpenAlex budget is used up."); e.__budget = true; throw e; }
+    opts.onPage([{ openalexId: `C-${id}`, title: `Citing ${id}`, year: 2024, authors: [{ name: 'Bob Lee' }] }]);
+    return { total: 1, fetched: 1 };
+  };
+  const project = { papers, aliases: [] };
+  const first = await win.Independence.analyze(project, { autoImpact: false });
+  assert.equal(first.stopped.reason, 'budget');
+  assert.equal(first.citations.length, 1);
+  assert.deepEqual([...first.donePaperIds], ['p1']);
+  assert.equal(first.fetchFailed.length, 2);
+  assert.deepEqual(asked, ['W1', 'W2']);             // the third paper is not tried after the stop
+
+  asked.length = 0; budgetLeft = 99;
+  const second = await win.Independence.analyze(project, { autoImpact: false, prior: first });
+  assert.deepEqual(asked, ['W2', 'W3']);             // the finished paper is not fetched again
+  assert.equal(second.citations.length, 3);
+  assert.equal(second.stopped, null);
+  assert.equal(second.fetchFailed.length, 0);
+});
+
+test('resolver: matches a Scholar paper against the author\'s OpenAlex works without a search call', () => {
+  const win = loadApp();
+  const works = [
+    { openalexId: 'W1', title: 'Native point defects in wide bandgap nitride semiconductors', year: 2022, authors: [{ name: 'Md Habibur Rahman' }], citedByCount: 12 },
+    { openalexId: 'W2', title: 'Machine learning of defect formation energies in chalcogenides', year: 2023, authors: [{ name: 'Md Habibur Rahman' }], citedByCount: 40 },
+  ];
+  const index = win.Resolver.buildWorkIndex(works);
+  const hit = win.Resolver.matchLocal({ title: 'Native Point Defects in Wide Bandgap Nitride Semiconductors', year: 2022, scholarAuthors: 'MH Rahman' }, index);
+  assert.equal(hit.openalexId, 'W1');
+  const miss = win.Resolver.matchLocal({ title: 'Growth of oxide thin films by pulsed laser deposition', year: 2019, scholarAuthors: 'A Other' }, index);
+  assert.equal(miss, null);
+});
+
+test('store: a saved project file parses back and gets its cited author lists again', () => {
+  const win = loadApp();
+  const project = {
+    meta: { authorConfirmedName: 'Jane Q. Example' },
+    papers: [{ id: 'p1', title: 'Paper 1', authors: [{ name: 'Jane Q. Example' }, { name: 'Omar Haddad' }] }],
+    aliases: [],
+    analysis: {
+      runAt: '2026-01-01T00:00:00Z',
+      citations: Array.from({ length: 2500 }, (_, i) => ({
+        id: `c${i}`, citedPaperId: 'p1', citingTitle: `Citing "quoted" title ${i}\nsecond line`, citingAuthors: ['Bob Lee'],
+        citedPaperAuthors: ['Jane Q. Example', 'Omar Haddad'], classification: 'independent',
+      })),
+    },
+  };
+  const text = win.Store.fileParts(project).join('');
+  assert.ok(!text.includes('citedPaperAuthors'), 'the shared author list is written once, with the paper');
+  const back = win.Store.rehydrate(JSON.parse(text));
+  assert.equal(back.analysis.citations.length, 2500);
+  assert.equal(back.analysis.citations[2499].citingTitle, 'Citing "quoted" title 2499\nsecond line');
+  assert.deepEqual([...back.analysis.citations[7].citedPaperAuthors], ['Jane Q. Example', 'Omar Haddad']);
+});
+
+test('scholar: recognises a pasted profile link', () => {
+  const { isProfileUrl, extractUserId } = loadApp().Scholar;
+  assert.equal(isProfileUrl('https://scholar.google.com/citations?user=AbCdEf-_12AJ&hl=en'), true);
+  assert.equal(isProfileUrl('  https://scholar.google.co.uk/citations?hl=en&user=AbCdEf-_12AJ '), true);
+  assert.equal(isProfileUrl('Jane Example\nCited by 1200\nhttps://scholar.google.com/citations?user=AbCdEf-_12AJ'), false);
+  assert.equal(isProfileUrl('https://example.org/citations?user=AbCdEf-_12AJ'), false);
+  assert.equal(extractUserId('https://scholar.google.com/citations?hl=en&user=AbCdEf-_12AJ'), 'AbCdEf-_12AJ');
+});
+
+test('exports: 50,000 citation rows are built for the CSV', () => {
+  const win = loadApp();
+  const cited = ['Jane Q. Example', 'Omar Haddad'];
+  const citations = Array.from({ length: 50000 }, (_, i) => ({
+    id: `c${i}`, citedPaperId: 'p1', citedPaperTitle: 'Paper 1', citedPaperAuthors: cited,
+    citingTitle: `Citing study ${i}`, citingAuthors: ['Bob Lee', 'Ann Roe'], year: 2020, venue: 'Journal',
+    classification: i % 10 ? 'independent' : 'dependent', sharedAuthors: [], justification: 'x',
+  }));
+  const rows = citations.map((c) => win.Exports.citationRow(c));
+  assert.equal(rows[0].length, win.Exports.COLUMNS.length);
+  assert.equal(win.Exports.toCsv(rows).split('\r\n').length, 50000);
+});
+
+test('resolver: a bulk run rations the paid OpenAlex title search and spends it on cited papers', async () => {
+  const win = loadApp();
+  let searches = 0;
+  win.OpenAlex.searchByTitle = async () => { searches++; return []; };
+  win.Crossref.searchByTitle = async () => [];
+  win.Util.oaBudget.remaining = 160;                 // 160 credits left, no key: 2 searches
+  assert.equal(win.Resolver.searchAllowance(), 2);
+  const papers = [
+    { id: 'a', title: 'Uncited technical report one', year: 2001, scholarCitedBy: 0 },
+    { id: 'b', title: 'Lightly cited workshop note', year: 2002, scholarCitedBy: 3 },
+    { id: 'c', title: 'Heavily cited conference paper', year: 2003, scholarCitedBy: 900 },
+    { id: 'd', title: 'Moderately cited book chapter', year: 2004, scholarCitedBy: 40 },
+  ];
+  await win.Resolver.resolveAll(papers, null);
+  const by = Object.fromEntries(papers.map((p) => [p.id, p]));
+  assert.equal(searches, 4);                          // two papers, each with and without the year
+  assert.equal(!!by.c.searchSkipped, false);
+  assert.equal(!!by.d.searchSkipped, false);
+  assert.equal(by.b.searchSkipped, true);
+  assert.equal(by.a.searchSkipped, true);
+
+  // One paper the user asks for is always searched.
+  searches = 0;
+  await win.Resolver.resolvePaper(by.a);
+  assert.equal(searches, 2);
+  assert.equal(!!by.a.searchSkipped, false);
+});
+
+test('resolver: a preprint and the published record of one paper are found as versions', () => {
+  const win = loadApp();
+  const works = [
+    { openalexId: 'W-conf', title: 'Deep Residual Learning for Image Recognition', year: 2016, type: 'conference-paper', venue: 'CVPR', citedByCount: 900, authors: [{ name: 'Jane Q. Example' }] },
+    { openalexId: 'W-pre', title: 'Deep residual learning for image recognition', year: 2015, type: 'preprint', venue: 'arXiv', citedByCount: 60, authors: [{ name: 'Jane Q. Example' }] },
+    { openalexId: 'W-old', title: 'Deep Residual Learning for Image Recognition', year: 2005, type: 'article', venue: 'Other', citedByCount: 1, authors: [{ name: 'Jane Q. Example' }] },
+    { openalexId: 'W-x', title: 'Another paper entirely', year: 2016, type: 'article', venue: 'J', citedByCount: 5, authors: [{ name: 'Jane Q. Example' }] },
+  ];
+  const index = win.Resolver.buildWorkIndex(works);
+  const paper = { title: 'Deep residual learning for image recognition', canonicalTitle: works[0].title, year: 2016, openalexId: 'W-conf' };
+  const v = win.Resolver.findVersions(paper, index);
+  assert.deepEqual([...v.map((x) => x.openalexId)], ['W-pre']);       // the 2005 record is a different paper
+  assert.equal(v[0].type, 'preprint');
+
+  const groups = win.Resolver.groupVersions(works);
+  assert.equal(groups.length, 3);
+  assert.equal(groups[0].main.openalexId, 'W-conf');
+  assert.deepEqual([...groups[0].versions.map((x) => x.openalexId)], ['W-pre']);
+});
+
+test('independence: citations of every record of a paper are read and counted once', async () => {
+  const win = loadApp();
+  const asked = [];
+  const citing = (n) => ({ openalexId: `C${n}`, doi: `10.5555/c${n}`, title: `Citing ${n}`, year: 2024, authors: [{ name: 'Bob Lee' }] });
+  win.OpenAlex.getCitingWorks = async (id, opts) => {
+    asked.push(id);
+    const list = id === 'W-conf' ? [citing(1), citing(2), citing(3)] : [citing(3), citing(4)];   // C3 cites both records
+    opts.onPage(list);
+    return { total: list.length, fetched: list.length };
+  };
+  const paper = { id: 'p1', title: 'Paper', include: true, authorsVerified: true, openalexId: 'W-conf', oaCitedBy: 3,
+    authors: [{ name: 'Jane Q. Example' }],
+    versions: [{ openalexId: 'W-pre', citedByCount: 2 }, { openalexId: 'W-empty', citedByCount: 0 }] };
+  const out = await win.Independence.analyze({ papers: [paper], aliases: [] }, { autoImpact: false });
+  assert.deepEqual(asked, ['W-conf', 'W-pre']);                  // a record with no citations costs no call
+  assert.equal(out.citations.length, 4);
+  assert.equal(out.summary.totalIndependent, 4);
+  assert.equal(out.incomplete.length, 0);
+});
+
+/* ---------------- profile.js ---------------- */
+test('profile: coauthors are joined by OpenAlex id, ORCID and name with no input', () => {
+  const win = loadApp();
+  const au = (name, extra = {}) => ({ name, ...extra });
+  const project = {
+    meta: { authorConfirmedName: 'Jane Q. Example', authorNameVariants: ['JQ Example'] },
+    papers: [
+      { id: 'p1', include: true, year: 2019, topic: { topic: 'Defects', subfield: 'Condensed Matter', field: 'Physics' },
+        authors: [au('Jane Q. Example', { openalexId: 'https://openalex.org/A1' }),
+          au('Wei Zhang', { openalexId: 'https://openalex.org/A2', institutions: ['Old University'], countries: ['CN'] }),
+          au('Maria Rossi', { orcid: '0000-0002-1825-0097' })] },
+      { id: 'p2', include: true, year: 2023, topic: { topic: 'Defects', subfield: 'Condensed Matter', field: 'Physics' },
+        authors: [au('J. Q. Example'),
+          au('W. Zhang', { openalexId: 'https://openalex.org/A2', institutions: ['New Institute'], countries: ['US'] }),
+          au('Maria Bianchi', { orcid: '0000-0002-1825-0097' }),      // the same ORCID after a name change
+          au('Wen Zhang', { openalexId: 'https://openalex.org/A3' }),  // another person with a similar name
+          au('Omar Haddad')] },
+      { id: 'p3', include: true, year: 2021, topic: { topic: 'Batteries', subfield: 'Energy Engineering', field: 'Energy' },
+        authors: [au('Jane Example'), au('O. Haddad')] },
+      { id: 'p4', include: false, year: 2020, authors: [au('Jane Q. Example'), au('Not Counted')] },
+    ],
+  };
+  const prof = win.Profile.build(project);
+  const by = Object.fromEntries(prof.coauthors.map((c) => [c.name, c]));
+  assert.equal(prof.coauthors.length, 4);                       // the owner and the excluded paper are left out
+  assert.equal(by['Wei Zhang'].papers, 2);
+  assert.deepEqual([...by['Wei Zhang'].variants].sort(), ['W. Zhang', 'Wei Zhang']);
+  assert.equal(by['Wei Zhang'].affiliation, 'New Institute');   // the most recent shared paper
+  assert.equal(by['Wei Zhang'].country, 'US');
+  assert.equal(by['Wen Zhang'].papers, 1);                      // a different OpenAlex id stays a different person
+  assert.equal(by['Maria Bianchi'].papers, 2);
+  assert.equal(by['Omar Haddad'].papers, 2);                    // joined by name where there is no id
+  assert.equal(prof.identified, 3);
+  assert.equal(prof.areas.fields[0].name, 'Physics');
+  assert.equal(prof.areas.fields[0].count, 2);
+  assert.equal(prof.areas.untagged, 0);
+
+  const g = prof.graph;
+  assert.equal(g.nodes.length, 5);
+  assert.equal(g.nodes[0].owner, true);
+  assert.equal(g.links.filter((l) => l.owner).length, 4);
+  assert.ok(g.links.some((l) => !l.owner));                     // two coauthors on one paper are linked
+  const pos = win.Profile.layout(g, 640, 440);
+  assert.equal(pos.length, 5);
+  assert.ok(pos.every((p) => p.x >= 0 && p.x <= 640 && p.y >= 0 && p.y <= 440 && Number.isFinite(p.x)));
+});
+
+test('independence: the same OpenAlex author id marks a citation as dependent under any spelling', () => {
+  const win = loadApp();
+  const matcher = new win.Names.NameMatcher([]);
+  const cited = { authors: [{ name: 'Jane Maiden', openalexId: 'https://openalex.org/A5071982811' }, { name: 'Omar Haddad' }] };
+  const hit = win.Independence.classifyOne(cited, { authors: [{ name: 'Jane Married', openalexId: 'A5071982811' }, { name: 'Bob Lee' }] }, matcher);
+  assert.equal(hit.classification, 'dependent');
+  assert.equal(hit.sharedAuthors[0].viaOpenAlexId, 'A5071982811');
+  assert.match(hit.justification, /OpenAlex author A5071982811/);
+  const miss = win.Independence.classifyOne(cited, { authors: [{ name: 'Jane Married', openalexId: 'A999' }, { name: 'Bob Lee' }] }, matcher);
+  assert.equal(miss.classification, 'independent');
 });
 
 /* ---------------- run ---------------- */

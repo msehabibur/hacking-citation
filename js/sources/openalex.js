@@ -4,11 +4,11 @@
  * Docs: https://docs.openalex.org
  */
 (function () {
-  const { AppConfig, fetchJSON, normalizeDoi } = window.Util;
+  const { AppConfig, fetchJSON, normalizeDoi, sleep } = window.Util;
 
   function mailtoParam() {
-    // mailto => OpenAlex "polite pool" (free, higher limits). api_key => OpenAlex
-    // Premium (paid) for even higher caps; appended only if the user set one.
+    // api_key is the user's own free OpenAlex key (10,000 credits a day and
+    // cursor paging). Without it the app pages by page number.
     let s = `mailto=${encodeURIComponent(AppConfig.mailto || '')}`;
     if (AppConfig.openAlexApiKey) s += `&api_key=${encodeURIComponent(AppConfig.openAlexApiKey)}`;
     return s;
@@ -17,8 +17,13 @@
   // Only request the fields we use, to keep payloads small.
   const WORK_SELECT = [
     'id', 'doi', 'title', 'display_name', 'publication_year', 'type',
-    'cited_by_count', 'authorships', 'primary_location', 'is_retracted',
+    'cited_by_count', 'authorships', 'primary_location', 'is_retracted', 'is_authors_truncated', 'primary_topic',
   ].join(',');
+
+  const PER_PAGE = 200;          // the largest page OpenAlex accepts
+  const KEYLESS_WINDOW = 10000;  // page-number paging stops at 10,000 results
+
+  function hasKey() { return !!AppConfig.openAlexApiKey; }
 
   function extractAuthors(work) {
     const a = (work && work.authorships) || [];
@@ -31,6 +36,18 @@
       institutions: (au.institutions || []).map((i) => i.display_name).filter(Boolean),
       countries: (au.countries || []).filter(Boolean),
     })).filter((x) => x.name);
+  }
+
+  /** The research area OpenAlex assigns to a work: topic, subfield, field, domain. */
+  function extractTopic(work) {
+    const t = work && work.primary_topic;
+    if (!t || !t.display_name) return null;
+    return {
+      topic: t.display_name,
+      subfield: (t.subfield && t.subfield.display_name) || null,
+      field: (t.field && t.field.display_name) || null,
+      domain: (t.domain && t.domain.display_name) || null,
+    };
   }
 
   function extractVenue(work) {
@@ -58,6 +75,9 @@
       citedByCount: typeof work.cited_by_count === 'number' ? work.cited_by_count : null,
       isRetracted: !!work.is_retracted,
       authors: extractAuthors(work),
+      topic: extractTopic(work),
+      // List responses carry at most 100 authors; the single-record lookup has all of them.
+      authorsTruncated: !!work.is_authors_truncated,
       venue: venue.venue,
       issn_l: venue.issn_l,
       issn: venue.issn,
@@ -105,61 +125,125 @@
     return results.map(shapeWork).filter(Boolean);
   }
 
-  /**
-   * Fetch ALL citing works for a given OpenAlex work id, via cursor paging.
-   * @param {string} workId  OpenAlex id (URL or bare W-id)
-   * @param {(fetched, total)=>void} onProgress
-   * @returns {Promise<Array>} shaped citing works
-   */
-  async function getCitingWorks(workId, onProgress) {
-    if (!workId) return [];
-    const bare = String(workId).replace(/^https?:\/\/openalex\.org\//i, '');
-    let cursor = '*';
-    const out = [];
-    let total = null;
-    let guard = 0;
-    while (cursor && guard < 500) {
-      guard++;
-      const url = `${AppConfig.openAlexBase}/works?filter=cites:${encodeURIComponent(bare)}` +
-        `&per-page=200&cursor=${encodeURIComponent(cursor)}&select=${WORK_SELECT}&${mailtoParam()}`;
-      const res = await fetchJSON(url);
+  /** One page of a list, retried through short outages. Budget and key errors pass straight up. */
+  async function fetchPage(url) {
+    let lastErr;
+    for (let round = 0; round < 3; round++) {
+      try { return await fetchJSON(url, { patient: true }); }
+      catch (e) {
+        if (e && (e.__budget || e.__auth || e.__noRetry)) throw e;
+        lastErr = e;
+        await sleep(6000 * (round + 1));
+      }
+    }
+    throw lastErr;
+  }
+
+  function listUrl(filter) {
+    return `${AppConfig.openAlexBase}/works?filter=${filter}&per-page=${PER_PAGE}&select=${WORK_SELECT}&${mailtoParam()}`;
+  }
+
+  /** With a key: cursor paging, no upper bound. */
+  async function pageByCursor(filter, onPage, onProgress) {
+    let cursor = '*', total = null, fetched = 0;
+    for (let guard = 0; cursor && guard < 20000; guard++) {
+      const res = await fetchPage(`${listUrl(filter)}&cursor=${encodeURIComponent(cursor)}`);
       if (!res) break;
       if (total == null) total = (res.meta && res.meta.count) || 0;
       const results = res.results || [];
-      for (const w of results) out.push(shapeWork(w));
-      if (onProgress) onProgress(out.length, total);
+      fetched += results.length;
+      if (results.length) await onPage(results.map(shapeWork));
+      if (onProgress) onProgress(fetched, total);
       cursor = res.meta && res.meta.next_cursor;
       if (!results.length) break;
     }
-    return out;
+    return { total: total || 0, fetched };
+  }
+
+  /** Without a key: page numbers, which reach the first 10,000 results of a query. */
+  async function pageByNumber(filter, onPage, onProgress, base = 0) {
+    let total = null, fetched = 0;
+    for (let page = 1; page <= KEYLESS_WINDOW / PER_PAGE; page++) {
+      const res = await fetchPage(`${listUrl(filter)}&page=${page}`);
+      if (!res) break;
+      if (total == null) {
+        total = (res.meta && res.meta.count) || 0;
+        if (total > KEYLESS_WINDOW) return { total, fetched: 0, tooMany: true };
+      }
+      const results = res.results || [];
+      fetched += results.length;
+      if (results.length) await onPage(results.map(shapeWork));
+      if (onProgress) onProgress(base + fetched, total);
+      if (!results.length || fetched >= total) break;
+    }
+    return { total: total || 0, fetched };
   }
 
   /**
-   * Fetch ALL works for an OpenAlex author id, via cursor paging. Each work
-   * arrives with its full authorship list, so papers imported this way are
-   * already "resolved" — no separate verification round-trips needed.
+   * Page through every work that matches a filter and hand each page to onPage.
+   * Without a key, a query above 10,000 results is split by publication year.
+   * @returns {Promise<{total:number, fetched:number}>}
+   */
+  async function pageAll(filter, onPage, onProgress) {
+    if (hasKey()) return pageByCursor(filter, onPage, onProgress);
+    const first = await pageByNumber(filter, onPage, onProgress);
+    if (!first.tooMany) return first;
+    const total = first.total;
+    const url = `${AppConfig.openAlexBase}/works?filter=${filter}&group_by=publication_year&per-page=${PER_PAGE}&${mailtoParam()}`;
+    const grouped = await fetchPage(url);
+    const years = ((grouped && grouped.group_by) || []).filter((g) => g.count > 0 && /^\d{4}$/.test(String(g.key)));
+    let fetched = 0;
+    for (const g of years) {
+      const part = await pageByNumber(`${filter},publication_year:${g.key}`, onPage,
+        (f) => onProgress && onProgress(f, total), fetched);
+      if (part.tooMany) {
+        const e = new Error(`More than 10,000 citing papers in ${g.key} alone. OpenAlex serves a list that long only with a free API key. Add one in step 1.`);
+        e.__auth = true; e.__noRetry = true;
+        throw e;
+      }
+      fetched += part.fetched;
+    }
+    return { total, fetched };
+  }
+
+  /**
+   * Fetch every citing work of an OpenAlex work.
+   * Pass onPage to receive the works page by page (nothing is kept here);
+   * without it the full list comes back as `works`.
+   * @param {string} workId  OpenAlex id (URL or bare W-id)
+   * @param {{onPage?:(works:Array)=>void, onProgress?:(fetched:number,total:number)=>void}|Function} opts
+   * @returns {Promise<{total:number, fetched:number, works?:Array}>}
+   */
+  async function getCitingWorks(workId, opts = {}) {
+    if (!workId) return { total: 0, fetched: 0, works: [] };
+    if (typeof opts === 'function') opts = { onProgress: opts };
+    const bare = String(workId).replace(/^https?:\/\/openalex\.org\//i, '');
+    const works = opts.onPage ? null : [];
+    const stats = await pageAll(`cites:${encodeURIComponent(bare)}`,
+      opts.onPage || ((page) => { for (const w of page) works.push(w); }), opts.onProgress);
+    if (works) stats.works = works;
+    return stats;
+  }
+
+  /**
+   * Fetch every work of an OpenAlex author. Each work arrives with its author
+   * list (the first 100 names), so papers imported this way are already resolved.
    */
   async function getAuthorWorks(authorId, onProgress) {
     if (!authorId) return [];
     const bare = String(authorId).replace(/^https?:\/\/openalex\.org\//i, '');
-    let cursor = '*';
     const out = [];
-    let total = null;
-    let guard = 0;
-    while (cursor && guard < 100) {
-      guard++;
-      const url = `${AppConfig.openAlexBase}/works?filter=author.id:${encodeURIComponent(bare)}` +
-        `&per-page=200&cursor=${encodeURIComponent(cursor)}&select=${WORK_SELECT}&${mailtoParam()}`;
-      const res = await fetchJSON(url);
-      if (!res) break;
-      if (total == null) total = (res.meta && res.meta.count) || 0;
-      const results = res.results || [];
-      for (const w of results) out.push(shapeWork(w));
-      if (onProgress) onProgress(out.length, total);
-      cursor = res.meta && res.meta.next_cursor;
-      if (!results.length) break;
-    }
+    await pageAll(`author.id:${encodeURIComponent(bare)}`, (page) => { for (const w of page) out.push(w); }, onProgress);
     return out;
+  }
+
+  /** The complete author list of one work. Single-record lookups are free on OpenAlex. */
+  async function getFullAuthors(workId) {
+    if (!workId) return null;
+    const bare = String(workId).replace(/^https?:\/\/openalex\.org\//i, '');
+    const url = `${AppConfig.openAlexBase}/works/${encodeURIComponent(bare)}?select=id,authorships&${mailtoParam()}`;
+    const w = await fetchJSON(url, { retries: 3 });
+    return w ? extractAuthors(w) : null;
   }
 
   /** Search author profiles by name (used to help identity confirmation). */
@@ -191,12 +275,12 @@
   async function getSources(sourceIds, onProgress) {
     const ids = [...new Set((sourceIds || []).filter(Boolean).map((s) => String(s).replace(/^https?:\/\/openalex\.org\//i, '')))];
     const out = [];
-    const CHUNK = 50; // OpenAlex OR-filter cap
+    const CHUNK = 100; // OpenAlex takes up to 100 values in one OR filter
     for (let i = 0; i < ids.length; i += CHUNK) {
       const chunk = ids.slice(i, i + CHUNK);
       const url = `${AppConfig.openAlexBase}/sources?filter=openalex_id:${chunk.join('|')}` +
         `&per-page=${CHUNK}&select=id,display_name,issn_l,issn,summary_stats&${mailtoParam()}`;
-      const res = await fetchJSON(url);
+      const res = await fetchJSON(url, { patient: true });
       for (const s of ((res && res.results) || [])) {
         out.push({
           sourceId: s.id,
@@ -212,6 +296,7 @@
   }
 
   window.OpenAlex = {
-    getByDoi, getById, searchByTitle, getCitingWorks, getAuthorWorks, searchAuthors, getSources, shapeWork, extractAuthors,
+    getByDoi, getById, searchByTitle, getCitingWorks, getAuthorWorks, getFullAuthors, searchAuthors, getSources,
+    shapeWork, extractAuthors, hasKey,
   };
 })();

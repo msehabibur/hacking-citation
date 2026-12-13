@@ -19,23 +19,42 @@
 
   function classLabel(c) {
     return c.classification === 'independent' ? 'Independent'
-      : c.classification === 'dependent' ? 'Dependent' : 'UNVERIFIED — do not use';
+      : c.classification === 'dependent' ? 'Dependent' : 'Unverified (do not use)';
+  }
+
+  // A spreadsheet cell holds at most 32,767 characters.
+  const CELL_MAX = 32000;
+  const cell = (v) => (typeof v === 'string' && v.length > CELL_MAX ? v.slice(0, CELL_MAX) + ' ...' : v);
+
+  // The cited paper's author list is the same for all of its citations: join it once.
+  const joined = new WeakMap();
+  function joinNames(list) {
+    if (!list || !list.length) return '';
+    let v = joined.get(list);
+    if (v == null) { v = cell(list.map(ct).join('; ')); joined.set(list, v); }
+    return v;
+  }
+
+  function citingAuthorsText(c) {
+    const names = c.citingAuthors || [];
+    const more = (c.citingAuthorCount || names.length) - names.length;
+    return cell(names.map(ct).join('; ') + (more > 0 ? `; and ${more} more (full list read from OpenAlex)` : ''));
   }
 
   function citationRow(c) {
     return [
       ct(c.citedPaperTitle),
-      (c.citedPaperAuthors || []).map(ct).join('; '),
+      joinNames(c.citedPaperAuthors),
       ct(c.citingTitle),
-      (c.citingAuthors || []).map(ct).join('; '),
+      citingAuthorsText(c),
       c.year || '',
       ct(c.venue),
       c.doi || '',
       c.sourceDb || '',
       c.sourceUrl || '',
       classLabel(c),
-      (c.sharedAuthors || []).map((s) => `${s.citing} = ${s.cited}`).join('; '),
-      c.justification || '',
+      cell((c.sharedAuthors || []).map((s) => `${s.citing} = ${s.cited}`).join('; ')),
+      cell(c.justification || ''),
       c.impactFactor != null ? c.impactFactor : 'Unknown',
       c.impactFactorSource || 'Unknown',
       c.citationCategory || '',
@@ -47,7 +66,7 @@
       ct(c.notabilityReason || ''),
       (c.intents || []).join('; '),
       c.isInfluential ? 'Yes' : '',
-      (c.contexts || []).map(ct).join('  ||  '),
+      cell((c.contexts || []).map(ct).join('  ||  ')),
     ];
   }
 
@@ -75,9 +94,10 @@
   function exportCsv(project) {
     const cites = (project.analysis && project.analysis.citations) || [];
     if (!project.analysis) { alert('Run the analysis first (step 6).'); return; }
-    const rows = [COLUMNS, ...cites.map(citationRow)];
-    download(new Blob(['\uFEFF' + toCsv(rows)], { type: 'text/csv;charset=utf-8;' }),
-      filename(project, 'csv'));
+    // One text part per row, so a long record never has to fit in a single string.
+    const parts = ['\uFEFF' + COLUMNS.map(csvEscape).join(',')];
+    for (const c of cites) parts.push('\r\n' + citationRow(c).map(csvEscape).join(','));
+    download(new Blob(parts, { type: 'text/csv;charset=utf-8;' }), filename(project, 'csv'));
   }
 
   function filename(project, ext) {
@@ -99,7 +119,7 @@
     const m = project.meta || {};
     const pct = (x) => (x == null ? '' : (Math.round(x * 1000) / 10) + '%');
     const rows = [
-      ['Independent Citation Report — Summary'],
+      ['Independent Citation Report: summary'],
       ['Author', m.authorConfirmedName || ''],
       ['Google Scholar profile', profileUrl(m)],
       ['Report generated', project.analysis && project.analysis.runAt || ''],
@@ -109,9 +129,9 @@
       ['Papers analyzed', project.analysis && project.analysis.analyzedPaperCount || 0],
       ['Total citations found', s.totalCitations || 0],
       ['Total verified citations', s.totalVerified || 0],
-      ['Total verified INDEPENDENT citations', s.totalIndependent || 0],
-      ['Total verified DEPENDENT citations', s.totalDependent || 0],
-      ['Total UNVERIFIED citations', s.totalUnverified || 0],
+      ['Total verified independent citations', s.totalIndependent || 0],
+      ['Total verified dependent citations', s.totalDependent || 0],
+      ['Total unverified citations', s.totalUnverified || 0],
       ['Independent citation ratio (independent / verified)', pct(s.independentRatio)],
       [],
       ['Impact Factor buckets (all citations)', ''],
@@ -138,24 +158,40 @@
     return rows;
   }
 
+  const EXCEL_SPLIT_MAX = 20000;  // above this, the per-class copies of the citation sheet are left out
+  const PDF_ROWS_MAX = 1500;      // rows per detail table in the PDF
+
   function exportExcel(project) {
     if (!project.analysis) { alert('Run the analysis first (step 6).'); return; }
-    if (typeof XLSX === 'undefined') { alert('SheetJS not loaded — check your connection.'); return; }
+    if (typeof XLSX === 'undefined') { alert('SheetJS is not loaded. Check your connection.'); return; }
     const s = (project.analysis && project.analysis.summary) || {};
     const cites = (project.analysis && project.analysis.citations) || [];
     const wb = XLSX.utils.book_new();
     const addSheet = (name, aoa) =>
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), name.slice(0, 31));
 
-    addSheet('Summary', summaryRows(project));
+    // Each citation row is built once and reused by the sheets that list it.
+    const rowOf = new Map();
+    const row = (c) => { let r = rowOf.get(c); if (!r) { r = citationRow(c); rowOf.set(c, r); } return r; };
+    // A very long record goes into one citation sheet: the classification
+    // column can be filtered in Excel, and three more copies of the rows
+    // would not fit in the browser's memory.
+    const oneSheet = cites.length > EXCEL_SPLIT_MAX;
+    const summary = summaryRows(project);
+    if (oneSheet) {
+      summary.push([], [`This record has ${cites.length} citations, so they are all on the sheet "All citations". ` +
+        'Filter its classification column to list one class.']);
+    }
+    addSheet('Summary', summary);
 
-    const all = [COLUMNS, ...cites.map(citationRow)];
-    addSheet('All citations', all);
-    addSheet('Independent only', [COLUMNS, ...cites.filter((c) => c.classification === 'independent').map(citationRow)]);
-    addSheet('Dependent only', [COLUMNS, ...cites.filter((c) => c.classification === 'dependent').map(citationRow)]);
-    addSheet('Unverified', [COLUMNS, ...cites.filter((c) => c.classification === 'unverified').map(citationRow)]);
+    addSheet('All citations', [COLUMNS, ...cites.map(row)]);
+    if (!oneSheet) {
+      addSheet('Independent only', [COLUMNS, ...cites.filter((c) => c.classification === 'independent').map(row)]);
+      addSheet('Dependent only', [COLUMNS, ...cites.filter((c) => c.classification === 'dependent').map(row)]);
+      addSheet('Unverified', [COLUMNS, ...cites.filter((c) => c.classification === 'unverified').map(row)]);
+    }
     const builtUpon = cites.filter((c) => c.notability === 'Built upon');
-    if (builtUpon.length) addSheet('Built upon (notable)', [COLUMNS, ...builtUpon.map(citationRow)]);
+    if (builtUpon.length) addSheet('Built upon (notable)', [COLUMNS, ...builtUpon.map(row)]);
 
     const pp = [['Cited Paper', 'Year', 'Total', 'Independent', 'Dependent', 'Unverified', 'Scholar Cited-by'],
       ...((s.perPaper || []).map((p) => [p.title, p.year || '', p.total, p.independent, p.dependent, p.unverified, p.scholarCitedBy == null ? '' : p.scholarCitedBy]))];
@@ -172,6 +208,16 @@
     const aliasRows = [['Alias group', 'Names treated as the same person']];
     (project.aliases || []).forEach((g) => aliasRows.push([g.label || g.id, (g.names || []).join(' | ')]));
     addSheet('Author aliases', aliasRows);
+
+    // The research profile: coauthors with affiliations, and research areas.
+    const profile = window.Profile.build(project);
+    addSheet('Coauthors', [['Coauthor', 'Other spellings', 'Affiliation', 'Country', 'Shared papers', 'First year', 'Last year', 'OpenAlex author', 'ORCID']]
+      .concat(profile.coauthors.map((c) => [c.name, c.variants.filter((v) => v !== c.name).join(' | '), c.affiliation || '', c.country || '',
+        c.papers, c.firstYear || '', c.lastYear || '', c.openalexId ? `https://openalex.org/${c.openalexId}` : '', c.orcid || ''])));
+    addSheet('Research areas', [['Level', 'Area', 'Papers']]
+      .concat(profile.areas.fields.map((r) => ['Field', r.name, r.count]))
+      .concat(profile.areas.subfields.map((r) => ['Subfield', r.name, r.count]))
+      .concat(profile.areas.topics.map((r) => ['Topic', r.name, r.count])));
 
     const logRows = [['Timestamp', 'Action', 'Detail']];
     (project.manualLog || []).forEach((l) => logRows.push([l.at, l.action, l.detail]));
@@ -191,12 +237,12 @@
     if (Object.keys(s.byCountry || {}).length) addSheet('Citations by country', mapToRows(s.byCountry, 'Country', 'Citations'));
     if (Object.keys(s.byInstitution || {}).length) addSheet('Citations by institution', mapToRows(s.byInstitution, 'Institution', 'Citations'));
 
-    XLSX.writeFile(wb, filename(project, 'xlsx'));
+    XLSX.writeFile(wb, filename(project, 'xlsx'), { compression: true });
   }
 
   function exportPdf(project) {
     if (!project.analysis) { alert('Run the analysis first (step 6).'); return; }
-    if (typeof window.jspdf === 'undefined') { alert('jsPDF not loaded — check your connection.'); return; }
+    if (typeof window.jspdf === 'undefined') { alert('jsPDF is not loaded. Check your connection.'); return; }
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF({ unit: 'pt', format: 'letter' });
     const s = (project.analysis && project.analysis.summary) || {};
@@ -261,11 +307,21 @@
     // Independent citations detail
     doc.addPage();
     doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
+    const indep = cites.filter((c) => c.classification === 'independent');
+    const dep = cites.filter((c) => c.classification === 'dependent');
+    // A table of tens of thousands of rows would run to thousands of pages:
+    // the PDF lists the first rows and points to the CSV/Excel files for the rest.
+    const capNote = (shown, total) => (total > shown
+      ? `First ${shown} of ${total} listed. The CSV and Excel files hold all of them.` : '');
     doc.text('Verified independent citations', 40, 48);
+    if (indep.length > PDF_ROWS_MAX) {
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+      doc.text(capNote(PDF_ROWS_MAX, indep.length), 40, 62);
+    }
     doc.autoTable({
-      startY: 60,
+      startY: indep.length > PDF_ROWS_MAX ? 72 : 60,
       head: [['#', 'Citing paper', 'Year', 'Venue', 'DOI', 'Cited paper']],
-      body: cites.filter((c) => c.classification === 'independent').map((c, i) => [
+      body: indep.slice(0, PDF_ROWS_MAX).map((c, i) => [
         i + 1, pd(c.citingTitle), c.year || '', pd(c.venue), c.doi || '', pd(c.citedPaperTitle)]),
       styles: { fontSize: 7.5, cellPadding: 3, overflow: 'linebreak' },
       columnStyles: { 1: { cellWidth: 150 }, 3: { cellWidth: 90 }, 4: { cellWidth: 90 }, 5: { cellWidth: 120 } },
@@ -276,11 +332,15 @@
     doc.addPage();
     doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
     doc.text('Dependent citations (shared authors shown)', 40, 48);
+    if (dep.length > PDF_ROWS_MAX) {
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+      doc.text(capNote(PDF_ROWS_MAX, dep.length), 40, 62);
+    }
     doc.autoTable({
-      startY: 60,
+      startY: dep.length > PDF_ROWS_MAX ? 72 : 60,
       head: [['#', 'Citing paper', 'Year', 'Shared author(s)', 'Cited paper']],
-      body: cites.filter((c) => c.classification === 'dependent').map((c, i) => [
-        i + 1, pd(c.citingTitle), c.year || '', (c.sharedAuthors || []).map((x) => pd(x.citing) + ' = ' + pd(x.cited)).join('; '), pd(c.citedPaperTitle)]),
+      body: dep.slice(0, PDF_ROWS_MAX).map((c, i) => [
+        i + 1, pd(c.citingTitle), c.year || '', (c.sharedAuthors || []).slice(0, 12).map((x) => pd(x.citing) + ' = ' + pd(x.cited)).join('; '), pd(c.citedPaperTitle)]),
       styles: { fontSize: 7.5, cellPadding: 3, overflow: 'linebreak' },
       columnStyles: { 1: { cellWidth: 150 }, 3: { cellWidth: 150 }, 4: { cellWidth: 120 } },
       headStyles: { fillColor: [150, 60, 40] }, theme: 'grid', margin: { left: 40, right: 40 },
@@ -292,13 +352,15 @@
     doc.text('Methodology & audit statement', 40, 48);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
     const method = [
-      'Definition of independence: a citing paper is counted as an INDEPENDENT citation of a given paper only if it shares ZERO authors with that specific cited paper. If one or more authors are shared, the citation is DEPENDENT.',
+      'Definition of independence: a citing paper is counted as an independent citation of a given paper only if it shares no author with that specific cited paper. If one or more authors are shared, the citation is dependent.',
       '',
       'Author verification: author lists for both the cited papers and every citing paper were obtained from OpenAlex (primary) and Crossref (secondary) via their public APIs. Author names shown by Google Scholar were NOT used for classification. Google Scholar was used only to assemble the initial list of the author\'s publications.',
       '',
       'Name matching: names were normalized (accent-folding, punctuation removal, surname + initials parsing). Two names are treated as the same person when surnames match and all shared-position initials agree, plus any author aliases the applicant explicitly confirmed. The matcher is deliberately conservative: when identity is uncertain it favors "dependent", so independent counts are never inflated.',
       '',
-      'Unverified citations: when the full author list of a citing paper could not be retrieved, the citation is marked "Unverified - do not use" and is excluded from independent and dependent counts.',
+      'Unverified citations: when the full author list of a citing paper could not be retrieved, the citation is marked "Unverified (do not use)" and is excluded from independent and dependent counts.',
+      '',
+      'Long author lists: OpenAlex lists return the first 100 authors of a work. A citing paper with more authors is counted as independent only after its complete author list was read and compared.',
       '',
       `Journal impact metrics: ${pd((project.impact && project.impact.source) || (project.analysis && project.analysis.impactSource) || 'None loaded (all reported as Unknown)')}. Where no match was found, the metric is reported as "Unknown".`,
       '',
