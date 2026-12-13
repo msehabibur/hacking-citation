@@ -203,7 +203,53 @@
   const PAPER_MODES = [['cocited', 'Cited together'], ['direct', 'Cite each other'], ['coupled', 'Shared references']];
   const FIELD_COLORS = ['#0891B2', '#15803D', '#7C3AED', '#D97706', '#DB2777'];
   const plural = (n, word) => `${fmtInt(n)} ${word}${n === 1 ? '' : 's'}`;
-  const textWidth = (s) => String(s).length * 6.3;   // 15px Arial Narrow, on average
+  // Names in the graphs are measured in the font they are drawn in, so the
+  // space kept for them is the space they take.
+  const GRAPH_FONT = '"Arial Narrow", "Archivo Narrow", Arial, sans-serif';
+  let measureCtx = null;
+  const textWidth = (s, bold = false) => {
+    try {
+      measureCtx = measureCtx || document.createElement('canvas').getContext('2d');
+      measureCtx.font = `${bold ? '700 ' : ''}15px ${GRAPH_FONT}`;
+      return Math.ceil(measureCtx.measureText(String(s)).width) + 2;
+    } catch (e) { return String(s).length * 8; }
+  };
+  const LABEL_H = 18, LABEL_BASE = 14;   // a 15px name: box height and baseline below the top of the box
+  /**
+   * The circles and names of a graph with nothing on top of anything: circles are
+   * moved apart, then every name gets a free place or is left out.
+   * @returns {{pos, boxes}} boxes[i] is null for a node with no name
+   */
+  function settle(pos, radius, names, width, height, links, order, bold = () => false) {
+    window.Profile.separateCircles(pos, radius, width, height);
+    const nodes = pos.map((p, i) => ({ x: p.x, y: p.y, r: radius[i] }));
+    // A name is a string, or a list of lines.
+    const labels = names.map((t, i) => {
+      const rows = Array.isArray(t) ? t : (t ? [t] : []);
+      return rows.length ? { w: Math.max(...rows.map((r) => textWidth(r, bold(i)))), h: LABEL_H * rows.length } : null;
+    });
+    const lines = links.map((l) => ({ a: pos[l.source], b: pos[l.target] }));
+    const boxes = window.Profile.placeLabels(nodes, labels, width, height, lines, order);
+    nodes.forEach((q, i) => { pos[i].x = q.x; pos[i].y = q.y; });   // a node may have moved to make room for its name
+    return { pos, boxes };
+  }
+  const labelSvg = (box, text, attrs = '') => {
+    const rows = Array.isArray(text) ? text : [text];
+    const x = box.x0.toFixed(1);
+    return `<text${attrs} x="${x}" y="${(box.y0 + LABEL_BASE).toFixed(1)}" text-anchor="start">` +
+      rows.map((r, k) => (k ? `<tspan x="${x}" dy="${LABEL_H}">${escapeHtml(r)}</tspan>` : escapeHtml(r))).join('') + '</text>';
+  };
+  /** A long name in two lines, split at the space nearest the middle. */
+  function twoLines(s, maxWidth) {
+    if (textWidth(s) <= maxWidth || !s.includes(' ')) return [s];
+    let best = null;
+    for (let k = s.indexOf(' '); k > 0; k = s.indexOf(' ', k + 1)) {
+      const rows = [s.slice(0, k), s.slice(k + 1)];
+      const w = Math.max(...rows.map((r) => textWidth(r)));
+      if (!best || w < best.w) best = { rows, w };
+    }
+    return best.rows;
+  }
   const short = (s, n) => { const t = cleanText(String(s || '')); return t.length > n ? t.slice(0, n - 1).trimEnd() + '\u2026' : t; };
 
   /** A row of pill buttons; the chosen one is marked, one without data is disabled. */
@@ -228,26 +274,31 @@
     const maxCount = Math.max(1, ...g.nodes.map((n) => n.count));
     const maxCites = Math.max(1, ...g.nodes.map((n) => n.citations));
     const radius = g.nodes.map((n) => 7 + 19 * Math.sqrt(n.count / maxCount));
-    const pos = window.Profile.layoutFree(g.nodes.length, g.links, MAP_W, MAP_H, radius, g.nodes.map((n) => textWidth(short(n.name, 28))));
+    const text = g.nodes.map((n) => twoLines(short(n.name, 40), 120));
+    const pos = window.Profile.layoutFree(g.nodes.length, g.links, MAP_W, MAP_H, radius, text.map((t) => Math.max(...t.map((r) => textWidth(r)))));
+    const { boxes } = settle(pos, radius, text, MAP_W, MAP_H, g.links, g.nodes.map((_, i) => i));
+    // A keyword whose name found no free place is left off the map; it stays in the list beside it.
+    const shown = boxes.map(Boolean);
     const maxW = Math.max(1, ...g.links.map((l) => l.weight));
-    const lines = g.links.map((l) => {
+    const lines = g.links.filter((l) => shown[l.source] && shown[l.target]).map((l) => {
       const a = pos[l.source], b = pos[l.target];
       return `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="#8fa3b8" ` +
         `stroke-width="${(0.8 + 3.2 * l.weight / maxW).toFixed(1)}" stroke-opacity="0.5"><title>${escapeHtml(g.nodes[l.source].name)} and ${escapeHtml(g.nodes[l.target].name)}: ${plural(l.weight, 'paper')} with both</title></line>`;
     }).join('');
     const names = [];
     const dots = g.nodes.map((n, i) => {
+      if (!shown[i]) return '';
       const { x, y } = pos[i];
       const tip = `${n.name}: ${plural(n.count, 'paper')}, ${plural(n.citations, 'citation')}` +
         (kw.source === 'analysis' ? `, ${fmtInt(n.independent)} independent` : '');
-      names.push(`<text x="${x.toFixed(1)}" y="${(y + radius[i] + 15).toFixed(1)}" text-anchor="middle">${escapeHtml(short(n.name, 28))}</text>`);
+      names.push(labelSvg(boxes[i], text[i]));
       return `<g><title>${escapeHtml(tip)}</title><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${radius[i].toFixed(1)}" ` +
         `fill="${shade(Math.sqrt(n.citations / maxCites))}" stroke="#fff" stroke-width="1.5"/></g>`;
     }).join('');
     const ramp = [0.05, 0.3, 0.55, 0.8, 1].map((t) => `<i style="background:${shade(t)}"></i>`).join('');
     return `<svg class="graph" viewBox="0 0 ${MAP_W} ${MAP_H}" role="img" aria-label="Keyword map">${lines}${dots}${names.join('')}</svg>
       <div class="graph-legend"><span class="ramp">fewer citations ${ramp} more</span>${saveButton('keywordGraph', 'research-keywords')}</div>
-      <p class="muted small">The ${fmtInt(g.nodes.length)} keywords with the most papers or citations. A larger circle means more papers,
+      <p class="muted small">The ${fmtInt(shown.filter(Boolean).length)} keywords with the most papers or citations. A larger circle means more papers,
       a darker circle means more citations, and a line joins two keywords that are on the same papers.</p>`;
   }
 
@@ -304,9 +355,9 @@
     }
     const maxCites = Math.max(1, ...g.nodes.map((n) => n.citations));
     const radius = g.nodes.map((n) => 6 + 16 * Math.sqrt(n.citations / maxCites));
-    const labelled = new Set(g.nodes.slice(0, 8));
-    const pos = window.Profile.layoutFree(g.nodes.length, g.links, MAP_W, MAP_H, radius,
-      g.nodes.map((n) => (labelled.has(n) ? textWidth(short(n.title, 26)) : 0)));
+    const text = g.nodes.map((n, i) => (i < 8 ? short(n.title, 26) : ''));
+    const pos = window.Profile.layoutFree(g.nodes.length, g.links, MAP_W, MAP_H, radius, text.map((t) => (t ? textWidth(t) : 0)));
+    const { boxes } = settle(pos, radius, text, MAP_W, MAP_H, g.links, g.nodes.map((_, i) => i));
     const fieldCount = new Map();
     for (const n of g.nodes) if (n.field) fieldCount.set(n.field, (fieldCount.get(n.field) || 0) + 1);
     const fields = [...fieldCount.entries()].sort((a, b) => b[1] - a[1]).slice(0, FIELD_COLORS.length).map((x) => x[0]);
@@ -325,7 +376,7 @@
       const { x, y } = pos[i];
       const tip = `${n.title}${n.year ? ' (' + n.year + ')' : ''}: ${plural(n.citations, 'citation')}` +
         (n.independent != null ? `, ${fmtInt(n.independent)} independent` : '');
-      if (labelled.has(n)) names.push(`<text data-label="${i}" x="${x.toFixed(1)}" y="${(y + radius[i] + 15).toFixed(1)}" text-anchor="middle">${escapeHtml(short(n.title, 26))}</text>`);
+      if (boxes[i]) names.push(labelSvg(boxes[i], text[i], ` data-label="${i}"`));
       return `<g class="node${profileView.paperNode === n.id ? ' picked' : ''}" data-node="${i}" data-id="${escapeHtml(n.id)}" tabindex="0"><title>${escapeHtml(cleanText(tip))}</title>` +
         `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${radius[i].toFixed(1)}" fill="${colorOf(n)}" stroke="#fff" stroke-width="1.5"/></g>`;
     }).join('');
@@ -378,29 +429,27 @@
   function graphSvg(prof) {
     const g = prof.graph;
     if (g.nodes.length < 2) return '<p class="muted">The network appears once the papers have author lists.</p>';
+    const maxPapers = Math.max(1, ...g.nodes.slice(1).map((n) => n.papers));
+    const radiusOf = (n) => (n.owner ? 15 : 5 + 9 * Math.sqrt(n.papers / maxPapers));
     const pos = window.Profile.layout(g, GRAPH_W, GRAPH_H);
+    const text = g.nodes.map((n, i) => (i < 9 ? n.name : ''));
+    const { boxes } = settle(pos, g.nodes.map((n) => radiusOf(n)), text, GRAPH_W, GRAPH_H, g.links, g.nodes.map((_, i) => i), (i) => !!g.nodes[i].owner);
     const topCountries = prof.countries.slice(0, COUNTRY_COLORS.length).map((c) => c.name);
     const colorOf = (n) => (n.owner ? '#DB2777' : COUNTRY_COLORS[topCountries.indexOf(n.country)] || '#94a3b8');
-    const maxPapers = Math.max(1, ...g.nodes.slice(1).map((n) => n.papers));
-    const radius = (n) => (n.owner ? 15 : 5 + 9 * Math.sqrt(n.papers / maxPapers));
+    const radius = radiusOf;
     const lines = g.links.map((l) => {
       const a = pos[l.source], b = pos[l.target];
       return `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" ` +
         `stroke="${l.owner ? '#dfe5ec' : '#8fa3b8'}" stroke-width="${l.owner ? 1 : Math.min(4, 0.8 + 0.6 * l.weight).toFixed(1)}" ` +
         `stroke-opacity="${l.owner ? 0.9 : 0.55}"/>`;
     }).join('');
-    const labelled = new Set(g.nodes.slice(0, 9));
     const names = [];   // drawn after every circle, so no circle covers a name
     const dots = g.nodes.map((n, i) => {
       const { x, y } = pos[i];
       const r = radius(n);
       const tip = n.owner ? `${n.name}, ${fmtInt(n.papers)} papers`
-        : `${n.name}, ${fmtInt(n.papers)} shared paper(s)${n.affiliation ? ', ' + n.affiliation : ''}`;
-      // Labels point away from the middle, so they do not run into each other.
-      const anchor = n.owner ? 'middle' : (x < GRAPH_W / 2 ? 'end' : 'start');
-      const lx = n.owner ? x : (anchor === 'end' ? x - r - 4 : x + r + 4);
-      const ly = n.owner ? y - r - 6 : y + 4;
-      if (labelled.has(n)) names.push(`<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${anchor}" class="${n.owner ? 'g-owner' : ''}">${escapeHtml(n.name)}</text>`);
+        : `${n.name}, ${plural(n.papers, 'shared paper')}${n.affiliation ? ', ' + n.affiliation : ''}`;
+      if (boxes[i]) names.push(labelSvg(boxes[i], text[i], n.owner ? ' class="g-owner"' : ''));
       return `<g><title>${escapeHtml(tip)}</title>
         <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(1)}" fill="${colorOf(n)}" stroke="#fff" stroke-width="1.5"/></g>`;
     }).join('');

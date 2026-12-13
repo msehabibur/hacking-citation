@@ -1190,6 +1190,67 @@ test('scholar: a relay that sends the first page again does not loop', async () 
   assert.ok(Number.isInteger(relays) && relays >= 1, `pages asked: ${calls - before}`);
 });
 
+test('profile: no circle or name in a graph covers another, and every name stays inside', () => {
+  const win = loadApp();
+  const W = 760, H = 470;
+  let seed = 7;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  let placed = 0, asked = 0;
+  for (let round = 0; round < 60; round++) {
+    const n = 2 + Math.floor(rand() * 40);
+    const links = [];
+    for (let k = 0; k < n * 1.5; k++) links.push({ source: Math.floor(rand() * n), target: Math.floor(rand() * n), strength: rand() });
+    const radius = Array.from({ length: n }, () => 5 + rand() * 21);
+    const widths = Array.from({ length: n }, () => (rand() < 0.3 ? 0 : 30 + rand() * 170));
+    // Every start: the free layout, all nodes on one spot, and nodes outside the picture.
+    const starts = [
+      win.Profile.layoutFree(n, links.filter((l) => l.source !== l.target), W, H, radius, widths),
+      Array.from({ length: n }, () => ({ x: 380, y: 235 })),
+      Array.from({ length: n }, () => ({ x: rand() * 1200 - 200, y: rand() * 900 - 200 })),
+    ];
+    for (const pos of starts) {
+      win.Profile.separateCircles(pos, radius, W, H);
+      for (let i = 0; i < n; i++) {
+        assert.ok(pos[i].x - radius[i] >= 0 && pos[i].x + radius[i] <= W && pos[i].y - radius[i] >= 0 && pos[i].y + radius[i] <= H, 'circle inside');
+        for (let j = i + 1; j < n; j++) assert.ok(Math.hypot(pos[i].x - pos[j].x, pos[i].y - pos[j].y) >= radius[i] + radius[j], `circles ${i} and ${j} touch (round ${round})`);
+      }
+      const nodes = pos.map((q, i) => ({ x: q.x, y: q.y, r: radius[i] }));
+      const boxes = win.Profile.placeLabels(nodes, widths.map((w) => (w ? { w, h: 18 } : null)), W, H,
+        links.map((l) => ({ a: pos[l.source], b: pos[l.target] })));
+      asked += widths.filter(Boolean).length;
+      const got = boxes.map((b, i) => (b ? { ...b, i } : null)).filter(Boolean);
+      placed += got.length;
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+        assert.ok(Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y) >= radius[i] + radius[j], `circles ${i} and ${j} touch after the names were placed`);
+      }
+      for (const b of got) {
+        assert.ok(b.x0 >= 0 && b.y0 >= 0 && b.x1 <= W && b.y1 <= H, 'name inside');
+        assert.ok(Math.abs(b.x1 - b.x0 - widths[b.i]) < 1e-9 && Math.abs(b.y1 - b.y0 - 18) < 1e-9, 'name keeps its size');
+        for (const c of nodes) {
+          const nx = Math.max(b.x0, Math.min(c.x, b.x1)), ny = Math.max(b.y0, Math.min(c.y, b.y1));
+          assert.ok(Math.hypot(nx - c.x, ny - c.y) >= c.r, 'a name covers a circle');
+        }
+        for (const o of got) if (o !== b) assert.ok(!(b.x0 < o.x1 && o.x0 < b.x1 && b.y0 < o.y1 && o.y0 < b.y1), 'two names overlap');
+      }
+    }
+  }
+  assert.ok(placed > 0);
+
+  // A keyword map as the app draws it: 24 keywords, names up to 28 letters. Every name finds a place.
+  for (let round = 0; round < 40; round++) {
+    const n = 24;
+    const links = [];
+    for (let k = 0; k < 36; k++) { const a = Math.floor(rand() * n), b = Math.floor(rand() * n); if (a !== b) links.push({ source: a, target: b, strength: rand() }); }
+    const radius = Array.from({ length: n }, () => 7 + 19 * Math.sqrt(rand()));
+    const widths = Array.from({ length: n }, () => 40 + rand() * 140);
+    const pos = win.Profile.layoutFree(n, links, W, H, radius, widths);
+    win.Profile.separateCircles(pos, radius, W, H);
+    const boxes = win.Profile.placeLabels(pos.map((q, i) => ({ x: q.x, y: q.y, r: radius[i] })), widths.map((w) => ({ w, h: 18 })), W, H,
+      links.map((l) => ({ a: pos[l.source], b: pos[l.target] })));
+    assert.equal(boxes.filter(Boolean).length, n, `round ${round}: ${n - boxes.filter(Boolean).length} names had no place`);
+  }
+});
+
 /* ---------------- run ---------------- */
 let passed = 0;
 let failed = 0;

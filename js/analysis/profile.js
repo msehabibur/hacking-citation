@@ -702,5 +702,122 @@
     return filled;
   }
 
-  window.Profile = { build, coauthors, areas, keywords, keywordGraph, paperGraph, citationCounts, network, layout, layoutFree, missingExtras, fillExtras };
+  /**
+   * Move circles apart until no two of them touch and every circle is inside the picture.
+   * @param {Array<{x,y}>} pos  changed in place
+   */
+  function separateCircles(pos, radii, width, height, gap = 4) {
+    const n = pos.length;
+    const keepIn = (i) => {
+      const r = radii[i] || 8;
+      pos[i].x = Math.min(width - r - 2, Math.max(r + 2, pos[i].x));
+      pos[i].y = Math.min(height - r - 2, Math.max(r + 2, pos[i].y));
+    };
+    for (let i = 0; i < n; i++) keepIn(i);
+    for (let pass = 0; pass < 500; pass++) {
+      let moved = false;
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+        let dx = pos[j].x - pos[i].x, dy = pos[j].y - pos[i].y;
+        let d = Math.sqrt(dx * dx + dy * dy);
+        const need = (radii[i] || 8) + (radii[j] || 8) + gap;
+        if (d >= need) continue;
+        if (d < 1e-6) { const a = (i * 7 + j * 13) % 360 * Math.PI / 180; dx = Math.cos(a); dy = Math.sin(a); d = 1; }
+        const push = (need - d) / 2 + 0.01;
+        pos[i].x -= (dx / d) * push; pos[i].y -= (dy / d) * push;
+        pos[j].x += (dx / d) * push; pos[j].y += (dy / d) * push;
+        keepIn(i); keepIn(j);
+        moved = true;
+      }
+      if (!moved) break;
+    }
+    return pos;
+  }
+
+  /** Does the segment from a to b pass through the box? */
+  function crossesBox(a, b, box) {
+    let t0 = 0, t1 = 1;
+    const dx = b.x - a.x, dy = b.y - a.y;
+    for (const [p, q] of [[-dx, a.x - box.x0], [dx, box.x1 - a.x], [-dy, a.y - box.y0], [dy, box.y1 - a.y]]) {
+      if (p === 0) { if (q < 0) return false; continue; }
+      const t = q / p;
+      if (p < 0) { if (t > t1) return false; if (t > t0) t0 = t; } else { if (t < t0) return false; if (t < t1) t1 = t; }
+    }
+    return true;
+  }
+
+  /**
+   * Place the names of the nodes so that no name covers a circle or another name,
+   * and every name stays inside the picture. Each name tries below its circle,
+   * above, right, left and the four corners, close first and then further out; of
+   * the places that are free, the one with the lowest cost is taken, where a line
+   * through the name costs more than a less usual side. A name with no free place moves its node, with
+   * the name under it, to the nearest spot where both fit (the node's x and y in
+   * `nodes` change). A name that fits nowhere is left out; its node keeps its tooltip.
+   * Names are placed in the given order, the most important first.
+   * @param {Array<{x,y,r}>} nodes
+   * @param {Array<{w:number,h:number}|null>} labels  null: the node has no name
+   * @param {Array<{a:{x,y}, b:{x,y}}>} lines
+   * @returns {Array<{x0,y0,x1,y1}|null>}
+   */
+  function placeLabels(nodes, labels, width, height, lines = [], order = null) {
+    // A name keeps 3 units from its own circle, and more from other circles and names,
+    // so it is clear which circle it belongs to.
+    const GAP = 3, APART = 7, EDGE = 2;
+    const out = new Array(nodes.length).fill(null);
+    const boxes = [];
+    let owner = -1;
+    const hitsCircle = (b) => nodes.some((c, j) => {
+      const nx = Math.max(b.x0, Math.min(c.x, b.x1)), ny = Math.max(b.y0, Math.min(c.y, b.y1));
+      return (nx - c.x) ** 2 + (ny - c.y) ** 2 < (c.r + (j === owner ? GAP : APART)) ** 2;
+    });
+    const hitsName = (b) => boxes.some((o) => b.x0 < o.x1 + APART && o.x0 < b.x1 + APART && b.y0 < o.y1 + APART && o.y0 < b.y1 + APART);
+    const inside = (b) => b.x0 >= EDGE && b.y0 >= EDGE && b.x1 <= width - EDGE && b.y1 <= height - EDGE;
+    for (const i of order || nodes.map((_, k) => k)) {
+      const lab = labels[i];
+      if (!lab || !(lab.w > 0)) continue;
+      const { x, y, r } = nodes[i], { w, h } = lab;
+      owner = i;
+      const tries = [];
+      // Close to the circle first; then the same places a little further out.
+      for (const extra of [0, 8, 18]) {
+        const s = r + GAP + 1 + extra, k = r * 0.75 + GAP + 1 + extra;
+        for (const [x0, y0] of [
+          [x - w / 2, y + s], [x - w / 2, y - s - h], [x + s, y - h / 2], [x - s - w, y - h / 2],
+          [x + k, y + k], [x - k - w, y + k], [x + k, y - k - h], [x - k - w, y - k - h],
+          [x - w * 0.15, y + s], [x - w * 0.85, y + s], [x - w * 0.15, y - s - h], [x - w * 0.85, y - s - h],
+        ]) tries.push({ x0, y0, x1: x0 + w, y1: y0 + h });
+      }
+      // Below the circle is best, then above, the sides and the corners; a place
+      // further out and a line through the name each cost more.
+      const SLOT = [0, 1, 1.5, 1.5, 2, 2, 2.5, 2.5, 0.5, 0.5, 1.2, 1.2];
+      let best = null, bestCost = Infinity;
+      tries.forEach((b, t) => {
+        const base = SLOT[t % 12] + 2 * Math.floor(t / 12);
+        if (base >= bestCost || !inside(b) || hitsCircle(b) || hitsName(b)) return;
+        const cost = base + 2 * lines.filter((l) => crossesBox(l.a, l.b, b)).length;
+        if (cost < bestCost) { best = b; bestCost = cost; }
+      });
+      if (best) { out[i] = best; boxes.push(best); continue; }
+      // No free place next to the circle: the node moves, with its name under it, to the
+      // nearest spot where both fit. Its lines follow it.
+      const me = nodes[i];
+      const clearOf = (cx, cy) => nodes.every((c, j) => j === i || (c.x - cx) ** 2 + (c.y - cy) ** 2 >= (c.r + r + 4) ** 2)
+        && boxes.every((o) => { const nx = Math.max(o.x0, Math.min(cx, o.x1)), ny = Math.max(o.y0, Math.min(cy, o.y1)); return (nx - cx) ** 2 + (ny - cy) ** 2 >= (r + APART) ** 2; });
+      let spot = null, far = Infinity;
+      for (let cy = r + EDGE; cy <= height - r - EDGE; cy += 6) for (let cx = r + EDGE; cx <= width - r - EDGE; cx += 6) {
+        const d = (cx - x) ** 2 + (cy - y) ** 2;
+        if (d >= far) continue;
+        const b = { x0: cx - w / 2, y0: cy + r + GAP + 1, x1: cx + w / 2, y1: cy + r + GAP + 1 + h };
+        if (!inside(b) || hitsName(b) || !clearOf(cx, cy)) continue;
+        const save = [me.x, me.y]; me.x = cx; me.y = cy;
+        const ok = !hitsCircle(b);
+        [me.x, me.y] = save;
+        if (ok) { spot = { cx, cy, b }; far = d; }
+      }
+      if (spot) { me.x = spot.cx; me.y = spot.cy; out[i] = spot.b; boxes.push(spot.b); }
+    }
+    return out;
+  }
+
+  window.Profile = { build, coauthors, areas, keywords, keywordGraph, paperGraph, citationCounts, network, layout, layoutFree, separateCircles, placeLabels, missingExtras, fillExtras };
 })();

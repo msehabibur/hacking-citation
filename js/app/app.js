@@ -134,8 +134,13 @@
     // A saved analysis opens on its results, so a long run is found again at once.
     setStep(p.analysis ? 7 : 1);
     showSampleNote();
-    // "?sample" in the address opens the sample report, when no project of the visitor is in the way.
-    if (/[?&]sample\b/.test(location.search) && !p.papers.length) openSample();
+    // "?sample" in the address opens the sample report. A project of the visitor that is
+    // stored in this browser is replaced only after a yes, and the address loses "?sample",
+    // so a reload shows the visitor's own project again.
+    if (/[?&]sample\b/.test(location.search) && !p.meta.sample) {
+      history.replaceState(null, '', location.pathname + location.search.replace(/[?&]sample\b(=[^&]*)?/, '').replace(/^&/, '?') + location.hash);
+      openSample();
+    }
     // Write pending changes when the tab is hidden or closed.
     document.addEventListener('visibilitychange', () => { if (document.hidden) Store.flush(); });
     window.addEventListener('pagehide', () => Store.flush());

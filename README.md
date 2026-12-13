@@ -72,7 +72,7 @@ Step 4 is built from the author lists, topics, keywords and reference lists of t
 - top coauthors: shared papers, years, affiliation on the most recent shared paper with the earlier ones below it, country, OpenAlex and ORCID links
 - coauthor network: the coauthors with the most shared papers, with a line between two coauthors who wrote a paper of the profile together
 
-Before the analysis the citations are the counts of the imported profile. After it they are the citing papers that the analysis found, with the independent ones. Each graph has a **Save image** button.
+Before the analysis the citations are the counts of the imported profile. After it they are the citing papers that the analysis found, with the independent ones. Each graph has a **Save image** button. In every graph no circle or name covers another: names are measured in the font they are drawn in and placed where they fit, and a keyword whose name finds no room is left off the map and stays in the list beside it.
 
 ![Keyword map and paper graph of the sample report](assets/research-map.webp)
 
@@ -122,7 +122,7 @@ On macOS, `./start.command` starts the server and opens the browser, and `./stop
 node tests/run.mjs
 ```
 
-The suite has 52 tests and needs only Node. It includes a record of 50,000 citations read with a key and without one, and project files that are damaged or come from another tool.
+The suite has 53 tests and needs only Node. It includes a record of 50,000 citations read with a key and without one, and project files that are damaged or come from another tool.
 
 ## License
 
