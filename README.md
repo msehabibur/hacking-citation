@@ -1,208 +1,37 @@
 # Independent Citation Report
 
-**▶ 30-second demo:** https://open-sci-tools.github.io/hacking-citation/assets/demo.mp4
+Browser tool for auditing independent citations from a Google Scholar profile. Author lists and citing works come from OpenAlex and Crossref, with optional Semantic Scholar citation sentences. All processing runs locally in the browser.
 
-A **100% client-side** web app that builds an audited *independent-citation* report
-from a Google Scholar profile. Useful for CVs, tenure/promotion dossiers, grant
-applications, awards, or any case where you need to distinguish **independent**
-citations from self/collaborator citations. It runs entirely in the visitor's
-browser and can be hosted for free on **GitHub Pages**. No server, no database,
-no data leaves the machine.
+![Independent Citation Report walkthrough](assets/demo.webp)
 
-> **Independent citation** = a citing paper that shares **zero** authors with the
-> specific paper it cites. One shared author ⇒ *dependent*. If the citing paper's
-> full author list cannot be verified ⇒ *unverified* (never counted as independent).
+## How to use
 
----
+1. Start the local server with `./start.command` (macOS) or `python3 serve.py`, then open `http://localhost:8080/`. Any static host can also serve the repository root directly.
+2. Open your Google Scholar profile, click **Show more** until all papers load, press Cmd/Ctrl+A then Cmd/Ctrl+C, and paste into the Step 1 box.
+3. Confirm your name variants in Step 2 and check the resolved papers in Step 3. Use **Set DOI** or **Edit authors** on any paper that needs correction.
+4. Merge coauthor spelling variants into alias groups in Step 4.
+5. Keep the automatic OpenAlex 2-year mean citedness proxy in Step 5, or upload a JCR CSV/XLSX table.
+6. Click **Run analysis** in Step 6, then inspect the dashboard and export reports in Step 7.
 
-## The visitor only pastes a Google Scholar link
+## Classification rules
 
-Step 1 is a single field: paste the profile URL (e.g.
-`https://scholar.google.com/citations?user=vkAPzB0AAAAJ&hl=en`) and click
-**Fetch publications**. The app paginates the whole profile, then verifies every
-author list from OpenAlex/Crossref. No uploads.
+- **Independent**: both the cited paper and the citing paper have verified author lists with zero shared authors.
+- **Dependent**: one or more authors match by normalized name (accents, hyphenated or apostrophe surnames, suffixes, and Scholar initials), shared ORCID, or a user alias group. Matched names appear on every row.
+- **Unverified**: either author list is missing from the metadata source. Unverified rows are excluded from independent and dependent counts.
 
-### ⚠️ Reliable Scholar fetching (read this before deploying)
+## Exports
 
-Google Scholar has **no API**, blocks cross-origin browser requests (no CORS), and
-CAPTCHAs automated traffic. A purely static page can only reach it through a proxy:
+- **CSV and Excel**: full citation table with source database, source URL, retrieval timestamp, shared authors, justification, and journal metric source. Excel adds sheets by classification, paper, impact bucket, year, venue, country, institution, aliases, and manual edits.
+- **PDF report**: summary table, paper breakdown, independent and dependent tables, and methodology note.
+- **Evidence pack**: a Google Scholar highlight kit (per-paper checklist and bookmarklet that highlights verified independent titles on live Scholar pages for PDF printing), a dated pie chart PNG, and a ranked shortlist of independent citations.
+- **Project JSON**: save and reload work across sessions with **Save project** and **Load project**.
 
-- **Out of the box** the app tries public CORS proxies (allorigins, corsproxy.io, …).
-  These work *sometimes* — fine for a quick look, **not dependable for a formal report**.
-- **For reliability, deploy your own free proxy** (a Cloudflare Worker) and paste its
-  URL into *Step 1 → “Scholar didn't load? → Personal proxy URL”*. It's stored only in
-  the visitor's browser. One-time setup:
-
-  1. Create a free Cloudflare account → **Workers & Pages → Create Worker**.
-  2. Replace the code with:
-
-     ```js
-     export default {
-       async fetch(request) {
-         const target = new URL(request.url).searchParams.get('url');
-         const cors = { 'Access-Control-Allow-Origin': '*' };
-         if (!target) return new Response('missing url', { status: 400, headers: cors });
-         const r = await fetch(target, { headers: { 'User-Agent': 'Mozilla/5.0' } });
-         const body = await r.text();
-         return new Response(body, { headers: { ...cors, 'Content-Type': 'text/html' } });
-       }
-     };
-     ```
-
-  3. **Deploy**, copy the `https://<name>.<you>.workers.dev` URL, and paste it into the
-     app's Personal proxy field.
-
-  > Even a proxy can be CAPTCHA'd if it hammers Scholar; keep usage light. If a fetch
-  > fails, the app offers an offline fallback (upload a saved copy of the profile page).
-
-Scholar is used **only** for the initial publication list. Every author list used for
-classification is re-derived from **OpenAlex / Crossref**, never from Scholar snippets.
-
----
-
-## How it works (pipeline)
-
-1. **Import** your publications by pasting your Scholar profile URL (offline HTML
-   upload is available as a fallback).
-2. **Confirm** your identity and name variants (e.g. *A Jain* = *Anubhav Jain*).
-3. **Review papers** — each is resolved against **OpenAlex** (primary) / **Crossref**
-   (fallback) to obtain a *verified full author list*, DOI, venue and ISSN.
-   Untick papers that aren't yours, fix ambiguous matches, add missing papers by
-   DOI/title, or edit author lists.
-4. **Coauthors & aliases** — merge different spellings of the same person. Aliases
-   make the independence test stricter/more accurate.
-5. **Impact factors (optional)** — upload an official **JCR** export or any table
-   with journal name / ISSN / metric. Unmatched journals are reported as *Unknown*;
-   **nothing is ever guessed.**
-6. **Run analysis** — for every confirmed paper the app pulls **all** citing works
-   from OpenAlex (optionally augmented by Semantic Scholar), fetches each citing
-   paper's full author list, and classifies each citation.
-7. **Results & export** — dashboard, filterable tables, and downloads:
-   **CSV**, multi-sheet **Excel**, and a presentation-ready **PDF** report.
-
-### Classification rules (accuracy-first)
-- **Unverified** — citing author list could not be retrieved. Marked
-  *“UNVERIFIED — do not use.”* Excluded from independent/dependent counts.
-- **Dependent** — ≥ 1 shared author after normalization + your confirmed aliases.
-  Shared names are shown.
-- **Independent** — verified author list **and** zero overlap.
-
-The name matcher is deliberately **conservative**: surnames must match and every
-shared-position initial must agree; when identity is uncertain it favors
-*dependent*, so independent counts are never inflated.
-
----
-
-## Report outputs
-
-- **Dashboard**: totals, independent ratio, IF-bucket breakdowns, by-year, by-venue,
-  by-country, highly-cited, review-vs-research.
-- **Full citation table** with all required columns (cited paper, both author lists,
-  venue, DOI, source DB, source URL, classification, shared authors, justification,
-  impact factor + source, category, retrieval date).
-- **CSV** — the full table.
-- **Excel** — sheets: Summary · All citations · Independent · Dependent · Unverified ·
-  Paper breakdown · Impact-factor breakdown · Author aliases · Manual corrections log ·
-  Data sources · Independent-by-year · By venue · By country · By institution.
-- **PDF** — summary, paper-by-paper table, independent list, dependent list with
-  shared authors, and a methodology & audit statement.
-
-Every citation row carries its **source database, source URL, retrieval timestamp,
-classification, shared authors, and a plain-language justification** — a transparent
-audit trail.
-
----
-
-## Run locally (recommended)
-
-No build step. Use the included launcher — it frees the port, opens your browser,
-and runs `serve.py`, which adds a **built-in Scholar proxy** so pasting a profile
-URL works reliably (it fetches from *your own* IP, which Google trusts):
+## Tests
 
 ```bash
-cd hacking-citation
-./start.command          # or double-click start.command in Finder
-# browser opens at http://localhost:8080/  ·  press Ctrl+C to stop
+node tests/run.mjs
 ```
 
-To force-stop a leftover server: `./stop.command` (or double-click it).
+## License
 
-Plain `python3 -m http.server` also serves the app, but then Scholar fetching falls
-back to unreliable public proxies. Prefer `serve.py` locally.
-
-> **Why the local server is best:** a static page can't fetch Google Scholar
-> (no CORS, bot-blocking). `serve.py` fetches it server-side from your residential
-> IP, so there are no CAPTCHAs, rate limits, or third-party services involved.
-
-**Set a contact email** (top-right field). OpenAlex/Crossref use it for their polite
-API pool — no key required.
-
----
-
-## Deploy to GitHub Pages
-
-1. Push these files to the repository **root** (the included `.nojekyll` file
-   disables Jekyll processing).
-2. In **Settings → Pages**, set **Source = Deploy from a branch**, branch `main`,
-   folder `/ (root)`.
-3. The app will be live at
-   **`https://open-sci-tools.github.io/hacking-citation/`**.
-
-```bash
-cd hacking-citation
-git init && git add -A && git commit -m "Independent citation report tool"
-git branch -M main
-git remote add origin https://github.com/open-sci-tools/hacking-citation.git
-git push -u origin main
-```
-
-The Excel/PDF libraries (SheetJS, jsPDF) load from a CDN, so visitors need internet
-(also required for the OpenAlex/Crossref API calls).
-
----
-
-## Saving & resuming work
-
-- **Save project** downloads a `.json` snapshot (papers, aliases, analysis, log).
-- **Load project** restores it. Re-upload journal metrics after loading (the metrics
-  table is not embedded in the project file).
-- The app also autosaves to `localStorage` best-effort.
-
----
-
-## Data sources
-
-| Source | Role |
-| --- | --- |
-| Google Scholar (your uploaded HTML) | Initial publication list only |
-| **OpenAlex** | Primary: verified author lists + citing works |
-| Crossref | Secondary: author-list verification by DOI/title |
-| Semantic Scholar | Optional: extra citing works |
-| Your JCR / metrics upload | Journal Impact Factors (never guessed) |
-
-## Project structure
-
-```
-index.html            wizard UI shell
-css/styles.css         styling
-js/util.js             HTTP, concurrency, similarity, DOI/ISSN helpers
-js/names.js            name normalization + conservative matcher + aliases
-js/openalex.js         OpenAlex client (primary)
-js/crossref.js         Crossref client (fallback)
-js/semanticscholar.js  Semantic Scholar client (optional secondary)
-js/scholar.js          saved-profile HTML parser + experimental proxy fetch
-js/resolver.js         paper → canonical work + verified author list
-js/independence.js     core classification + all report aggregates
-js/impact.js           JCR/metrics upload parsing + ISSN/name matching
-js/exports.js          CSV / Excel / PDF generation
-js/store.js            in-memory state + localStorage + project save/load
-js/ui.js               rendering helpers (tables, dashboard, wizard)
-js/app.js              controller / event wiring
-```
-
-## Disclaimer
-
-This tool assists in preparing a citation-analysis exhibit. It is **not legal
-advice**. Always have counsel review the methodology and results, and spot-check a
-sample of classifications against the primary sources (the audit trail gives you the
-source URL for each one).
+MIT
