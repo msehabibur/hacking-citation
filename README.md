@@ -6,15 +6,18 @@
 [![license](https://img.shields.io/badge/license-MIT-0891B2)](LICENSE)
 [![live app](https://img.shields.io/badge/live%20app-open-DB2777)](https://msehabibur.github.io/hacking-citation/)
 [![sample report](https://img.shields.io/badge/sample%20report-open-15803D)](https://msehabibur.github.io/hacking-citation/?sample)
-[![visits](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fopensci.goatcounter.com%2Fcounter%2FTOTAL.json&query=%24.count&label=visits&color=0891B2&cacheSeconds=600)](https://msehabibur.github.io/hacking-citation/)
-[![likes](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fopensci.goatcounter.com%2Fcounter%2Flike-submitted.json&query=%24.count&label=likes&color=DB2777&cacheSeconds=600)](https://msehabibur.github.io/hacking-citation/)
-[![reports made](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fopensci.goatcounter.com%2Fcounter%2Fanalysis-completed.json&query=%24.count&label=reports%20made&color=15803D&cacheSeconds=600)](https://msehabibur.github.io/hacking-citation/)
 
 The tool reads the publication list of a Google Scholar profile, finds the author list of each paper and of each
 citing paper in OpenAlex and Crossref, and labels each citation as independent, dependent or unverified. It also
 shows the coauthors, research areas, keyword map and paper graph of the profile. Everything runs in the browser.
 
 Live app: https://msehabibur.github.io/hacking-citation/
+
+<p align="center"><b>Use of the tool, updated live:</b>
+<a href="https://msehabibur.github.io/hacking-citation/"><img alt="visits" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fopensci.goatcounter.com%2Fcounter%2FTOTAL.json&query=%24.count&label=visits&color=0891B2&cacheSeconds=600"></a>
+<a href="https://msehabibur.github.io/hacking-citation/"><img alt="likes" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fopensci.goatcounter.com%2Fcounter%2Flike-submitted.json&query=%24.count&label=likes&color=DB2777&cacheSeconds=600"></a>
+<a href="https://msehabibur.github.io/hacking-citation/"><img alt="reports made" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fopensci.goatcounter.com%2Fcounter%2Fanalysis-completed.json&query=%24.count&label=reports%20made&color=15803D&cacheSeconds=600"></a>
+</p>
 
 ![Walkthrough of the app on a made-up profile](assets/demo.webp)
 
