@@ -325,3 +325,4 @@ table.data tr:hover td { background: #fafcfd; }
 .bookmarklet:active { cursor: grabbing; }
 #bookmarkHelp p { margin: 4px 0; }
 .saved-note { margin-bottom: 14px; display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.saved-note[hidden] { display: none; }

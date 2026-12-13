@@ -14,7 +14,7 @@ const AppConfig = {
   openAlexApiKey: '',     // optional free OpenAlex api_key (from localStorage)
   s2ApiKey: '',           // optional Semantic Scholar API key (from localStorage)
   institutionalProxy: '', // optional EZproxy prefix for one-click full-text access
-  version: '1.6.6',
+  version: '1.6.7',
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
