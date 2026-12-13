@@ -1,12 +1,14 @@
 # Independent Citation Report
 
+Live app: https://msehabibur.github.io/hacking-citation/
+
 Browser tool for auditing independent citations from a Google Scholar profile. Author lists and citing works come from OpenAlex and Crossref, with optional Semantic Scholar citation sentences. All processing runs locally in the browser.
 
 ![Independent Citation Report walkthrough](assets/demo.webp)
 
 ## How to use
 
-1. Start the local server with `./start.command` (macOS) or `python3 serve.py`, then open `http://localhost:8080/`. Any static host can also serve the repository root directly.
+1. Open the live app above, or start locally with `./start.command` (macOS) or `python3 serve.py` and open `http://localhost:8080/`.
 2. Open your Google Scholar profile, click **Show more** until all papers load, press Cmd/Ctrl+A then Cmd/Ctrl+C, and paste into the Step 1 box.
 3. Confirm your name variants in Step 2 and check the resolved papers in Step 3. Use **Set DOI** or **Edit authors** on any paper that needs correction.
 4. Merge coauthor spelling variants into alias groups in Step 4.
