@@ -51,6 +51,7 @@ button, input, select { font-family: inherit; }
 .feedback-bar .fb-comment { flex: 1 1 220px; }
 .feedback-bar .btn { padding: 5px 14px; font-size: 15px; }
 .feedback-bar.liked { background: #ecf7ef; border-color: #c4e3cd; }
+.fb-counts { font-size: 15px; color: var(--muted); margin-left: auto; padding-right: 6px; white-space: nowrap; }
 @media (max-width: 1320px) { .feedback-bar { margin: 0 22px; } }
 @media (max-width: 900px) { .feedback-bar { border-radius: var(--radius); } }
 

@@ -243,14 +243,16 @@
       let html = null;
       // Each page gets five tries with a longer wait each time: a relay that fails once
       // often answers the next time, and one refused page must not cut a long list short.
-      for (let attempt = 0; attempt < PAGE_TRIES && !html; attempt++) {
+      // The first page gets two tries only, so a refused link is reported in seconds.
+      const tries = page === 0 ? 2 : PAGE_TRIES;
+      for (let attempt = 0; attempt < tries && !html; attempt++) {
         try { html = await fetchHtml(pageUrl(userId, cstart), onProgress); }
-        catch (e) { if (attempt < PAGE_TRIES - 1) await new Promise((r) => setTimeout(r, 2000 * (attempt + 1))); }
+        catch (e) { if (attempt < tries - 1) await new Promise((r) => setTimeout(r, 2000 * (attempt + 1))); }
       }
       if (!html) {
         if (page === 0) {
-          const err = new Error('Google Scholar answered this site with a robot check, so the link could not be read here. ' +
-            'Two ways still work: copy the profile page into the box below, or type the author’s name to import the publication list from OpenAlex.');
+          const err = new Error('Google Scholar does not let a website read a profile from its link, and answered with a robot check. ' +
+            'Use the Scholar button below: it reads the profile in your own Scholar tab and works every time.');
           err.__blocked = true;
           throw err;
         }
@@ -278,8 +280,79 @@
     return /^https?:\/\/scholar\.google\.[a-z.]+\/citations\?\S*user=[\w-]+\S*$/i.test(String(text || '').trim());
   }
 
+  /*
+   * The Scholar button. Google answers a website that asks for a profile with a robot
+   * check, but it answers the visitor's own Scholar tab. The button is a bookmark that
+   * runs on the profile page: it reads every page of the publication list there, packs
+   * the rows and opens this tool with them after "#scholar=". The address part after
+   * "#" is never sent to a server.
+   */
+  function bookmarkletCode(toolUrl) {
+    const code = `(async()=>{const T=${JSON.stringify(toolUrl)};` +
+      `const u=new URLSearchParams(location.search).get('user');` +
+      `if(!/(^|\\.)scholar\\.google\\./.test(location.hostname)||!u){alert('Open a Google Scholar profile page first, then click this bookmark there.');return;}` +
+      `const t=e=>e?e.textContent.trim():'';let n='',a='',p=[],f='';` +
+      `for(let s=0;s<10000;s+=100){` +
+      `const r=await fetch('/citations?user='+encodeURIComponent(u)+'&hl=en&cstart='+s+'&pagesize=100',{credentials:'include'});` +
+      `const d=new DOMParser().parseFromString(await r.text(),'text/html');` +
+      `if(!s){n=t(d.querySelector('#gsc_prf_in'));a=t(d.querySelector('.gsc_prf_il'));}` +
+      `const w=[...d.querySelectorAll('.gsc_a_tr')];` +
+      `if(!w.length&&!s){alert('Google Scholar did not send the publication list. Reload the profile page and click the bookmark again.');return;}` +
+      `const k=w.length?t(w[0].querySelector('.gsc_a_at')):'';if(s&&k===f)break;if(!s)f=k;` +
+      `for(const x of w){const e=x.querySelector('.gsc_a_at'),g=x.querySelectorAll('.gs_gray'),c=x.querySelector('.gsc_a_ac'),y=x.querySelector('.gsc_a_h,.gsc_a_y span');` +
+      `p.push([t(e),t(g[0]),t(g[1]),t(y),t(c),e&&e.getAttribute('href')||'',c&&c.getAttribute('href')||''])}` +
+      `if(w.length<100)break}` +
+      `const j=JSON.stringify({v:1,n,a,u,p});let b,z='z';` +
+      `try{b=new Uint8Array(await new Response(new Blob([j]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer())}` +
+      `catch(e){b=new TextEncoder().encode(j);z='j'}` +
+      `let q='';for(let i=0;i<b.length;i+=8192)q+=String.fromCharCode.apply(null,b.subarray(i,i+8192));` +
+      `location.href=T+'#scholar='+z+btoa(q).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'')})()`;
+    return 'javascript:' + encodeURIComponent(code);
+  }
+
+  /** The text after "#scholar=" back to the rows the Scholar button packed. */
+  async function decodeShared(data) {
+    const s = String(data || '');
+    const kind = s[0];
+    const b64 = s.slice(1).replace(/-/g, '+').replace(/_/g, '/');
+    const bin = atob(b64 + '==='.slice((b64.length + 3) % 4));
+    const bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+    let text;
+    if (kind === 'z') {
+      text = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    } else if (kind === 'j') {
+      text = new TextDecoder().decode(bytes);
+    } else throw new Error('unknown format');
+    return fromShared(JSON.parse(text));
+  }
+
+  /** Packed rows to the shape parseProfileHtml returns. Anything that is not text is left out. */
+  function fromShared(obj) {
+    const str = (v, max = 2000) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+    const link = (h) => {
+      h = str(h);
+      if (h.startsWith('/')) return 'https://scholar.google.com' + h;
+      return /^https:\/\/scholar\.google\.[a-z.]+\//i.test(h) ? h : null;
+    };
+    if (!obj || typeof obj !== 'object' || !Array.isArray(obj.p)) throw new Error('no publication list');
+    const papers = obj.p.filter(Array.isArray).map((r) => {
+      const venueRaw = str(r[2]);
+      const cited = str(r[4]).replace(/[^0-9]/g, '');
+      return {
+        title: str(r[0], 1000), scholarAuthors: str(r[1]), venueRaw,
+        year: parseYear(str(r[3])) || parseYear(venueRaw),
+        citedBy: cited ? parseInt(cited, 10) : 0,
+        scholarUrl: link(r[5]), citedByUrl: link(r[6]),
+      };
+    }).filter((p) => p.title);
+    const user = str(obj.u, 40);
+    return { profileName: str(obj.n, 200), affiliation: str(obj.a, 300),
+      scholarUserId: /^[\w-]+$/.test(user) ? user : null, papers };
+  }
+
   // Backwards-compatible alias.
   const fetchViaProxy = fetchProfile;
 
-  window.Scholar = { parseProfileHtml, parseProfileText, nameVariants, toProjectPapers, fetchProfile, fetchViaProxy, extractUserId, customProxy, isProfileUrl };
+  window.Scholar = { parseProfileHtml, parseProfileText, nameVariants, toProjectPapers, fetchProfile, fetchViaProxy, extractUserId, customProxy, isProfileUrl,
+    bookmarkletCode, decodeShared, fromShared };
 })();

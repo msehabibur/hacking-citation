@@ -15,7 +15,7 @@
   <script type="application/ld+json">
   {"@context":"https://schema.org","@type":"WebApplication","name":"Independent Citation Report","url":"https://msehabibur.github.io/hacking-citation/","applicationCategory":"EducationalApplication","operatingSystem":"Any","browserRequirements":"A current desktop browser","description":"A browser tool that counts the independent citations of a Google Scholar profile from OpenAlex and Crossref author lists.","codeRepository":"https://github.com/msehabibur/hacking-citation","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Md Habibur Rahman"},"keywords":"independent citations, self-citation, Google Scholar, OpenAlex, Crossref, citation analysis, bibliometrics"}
   </script>
-  <link rel="stylesheet" href="css/styles.css?v=1.6.1" />
+  <link rel="stylesheet" href="css/styles.css?v=1.6.2" />
   <!-- Anonymous usage counts (GoatCounter): no cookies, no personal data -->
   <script data-goatcounter="https://opensci.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
   <link rel="icon" type="image/png" href="assets/favicon.png" />
@@ -51,6 +51,7 @@
   <input id="fbComment" type="text" class="fb-comment" placeholder="Comment (optional)" />
   <button id="fbLikeBtn" class="btn">Like and submit</button>
   <span id="fbStatus" class="muted"></span>
+  <span id="liveCounts" class="fb-counts" hidden></span>
 </div>
 
 <div class="layout">
@@ -65,15 +66,15 @@
   </nav>
 
   <main class="content">
-    <div id="sampleNote" class="note sample-note" hidden>This is the sample report. The author, the papers, the journals and the citing papers are made up.
-    Click <strong>Reset</strong> at the top to start with a real profile.</div>
+    <div id="sampleNote" class="note sample-note" hidden>This is the sample report: the Google Scholar profile of Habibur Rahman, who made this tool, counted on 13 December 2026.
+    Click <strong>Reset</strong> at the top to start with your own profile.</div>
     <!-- STEP 1 -->
     <section class="panel" data-panel="1">
       <h2>1 · Import a Google Scholar profile</h2>
       <p class="lede">The tool reads the publication list of a profile, finds the author list of each paper and of each
       paper that cites it, and counts the citations with no shared author. The work is done in this browser.</p>
       <p class="sample-line"><button id="sampleBtn" class="btn ghost">Open a sample report</button>
-      <span class="muted small">A made-up profile with its results, coauthors, keyword map and paper graph. It opens at once and sends nothing.</span></p>
+      <span class="muted small">The profile of the author of this tool with its results, coauthors, keyword map and paper graph. It opens at once and sends nothing.</span></p>
 
       <div class="card" id="linkCard">
         <h3>Paste the profile link</h3>
@@ -82,9 +83,19 @@
           <button id="fetchProfileBtn" class="btn primary">Import</button>
         </div>
         <p class="muted small">An ORCID iD such as 0000-0002-1825-0097 works here too: the works are then read from OpenAlex.
-        Google answers some requests with a robot check. If the link cannot be read, use one of
-        the two ways below. When the tool runs on your computer with <code>python3 serve.py</code>, the link is read from your own address.</p>
+        Google does not let a website read a Scholar link, so on this page a Scholar link usually ends in a robot check.
+        The Scholar button below always works. When the tool runs on your computer with <code>python3 serve.py</code>, the link is read from your own address.</p>
         <div id="importStatus" class="status"></div>
+      </div>
+
+      <div class="card" id="buttonCard">
+        <h3>Or use the Scholar button</h3>
+        <ol class="howto">
+          <li>Drag this button to the bookmarks bar of your browser: <a id="scholarButton" class="btn primary" href="#">Send to Citation Report</a>
+              (show the bar with <strong>Cmd/Ctrl + Shift + B</strong>).</li>
+          <li>Open the Google Scholar profile and click the bookmark. It reads all publications in that tab and brings them here.</li>
+        </ol>
+        <p class="muted small">The bookmark runs on the Scholar page only when you click it, and it sends the list to this page and nowhere else.</p>
       </div>
 
       <div class="card" id="pasteCard">
@@ -348,21 +359,21 @@
 </footer>
 
 <!-- Modules (order matters: dependencies first) -->
-<script src="js/core/util.js?v=1.6.1"></script>
-<script src="js/core/names.js?v=1.6.1"></script>
-<script src="js/sources/openalex.js?v=1.6.1"></script>
-<script src="js/sources/crossref.js?v=1.6.1"></script>
-<script src="js/sources/semanticscholar.js?v=1.6.1"></script>
-<script src="js/sources/scholar.js?v=1.6.1"></script>
-<script src="js/analysis/resolver.js?v=1.6.1"></script>
-<script src="js/analysis/independence.js?v=1.6.1"></script>
-<script src="js/analysis/impact.js?v=1.6.1"></script>
-<script src="js/analysis/contexts.js?v=1.6.1"></script>
-<script src="js/analysis/profile.js?v=1.6.1"></script>
-<script src="js/report/exports.js?v=1.6.1"></script>
-<script src="js/report/evidence.js?v=1.6.1"></script>
-<script src="js/app/store.js?v=1.6.1"></script>
-<script src="js/app/ui.js?v=1.6.1"></script>
-<script src="js/app/app.js?v=1.6.1"></script>
+<script src="js/core/util.js?v=1.6.2"></script>
+<script src="js/core/names.js?v=1.6.2"></script>
+<script src="js/sources/openalex.js?v=1.6.2"></script>
+<script src="js/sources/crossref.js?v=1.6.2"></script>
+<script src="js/sources/semanticscholar.js?v=1.6.2"></script>
+<script src="js/sources/scholar.js?v=1.6.2"></script>
+<script src="js/analysis/resolver.js?v=1.6.2"></script>
+<script src="js/analysis/independence.js?v=1.6.2"></script>
+<script src="js/analysis/impact.js?v=1.6.2"></script>
+<script src="js/analysis/contexts.js?v=1.6.2"></script>
+<script src="js/analysis/profile.js?v=1.6.2"></script>
+<script src="js/report/exports.js?v=1.6.2"></script>
+<script src="js/report/evidence.js?v=1.6.2"></script>
+<script src="js/app/store.js?v=1.6.2"></script>
+<script src="js/app/ui.js?v=1.6.2"></script>
+<script src="js/app/app.js?v=1.6.2"></script>
 </body>
 </html>

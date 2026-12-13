@@ -30,6 +30,31 @@
     } catch (e) { /* never interfere with the app */ }
   }
 
+  /*
+   * Live counts in the like bar, read from the public GoatCounter counter of this site.
+   * The line stays hidden when the counter does not answer, for example while the site
+   * setting "allow using the visitor counter" is off.
+   */
+  const COUNTER = 'https://opensci.goatcounter.com/counter/';
+  async function showCounts() {
+    const box = document.getElementById('liveCounts');
+    if (!box) return;
+    const read = (path) => fetch(COUNTER + encodeURIComponent(path) + '.json', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { const n = d && parseInt(String(d.count).replace(/[^0-9]/g, ''), 10); return Number.isFinite(n) ? n : null; })
+      .catch(() => null);
+    const [visits, likes, comments, reports] = await Promise.all(
+      ['TOTAL', 'like-submitted', 'comment-submitted', 'analysis-completed'].map(read));
+    const parts = [];
+    if (visits !== null) parts.push(plural(visits, 'visit'));
+    if (likes !== null) parts.push(plural(likes, 'like'));
+    if (comments !== null) parts.push(plural(comments, 'comment'));
+    if (reports !== null) parts.push(plural(reports, 'report') + ' made');
+    box.textContent = parts.join(' · ');
+    box.hidden = !parts.length;
+  }
+  function plural(n, word) { return `${fmtInt(n)} ${word}${n === 1 ? '' : 's'}`; }
+
   /* ---------- waiting banner with live countdown ---------- */
   const rl = { retryAt: 0, last: 0, reason: '', timer: null };
   window.__rateLimitNotify = (waitMs, reason) => {
@@ -112,6 +137,7 @@
     wireTopBar();
     wireKey();
     wireFeedback();
+    showCounts();
     wireStepNav();
     wireImport();
     wireAuthor();
@@ -141,6 +167,8 @@
       history.replaceState(null, '', location.pathname + location.search.replace(/[?&]sample\b(=[^&]*)?/, '').replace(/^&/, '?') + location.hash);
       openSample();
     }
+    // Publications sent by the Scholar button arrive after "#scholar=".
+    if (/^#scholar=/.test(location.hash)) importFromButton(location.hash.slice(9));
     // Write pending changes when the tab is hidden or closed.
     document.addEventListener('visibilitychange', () => { if (document.hidden) Store.flush(); });
     window.addEventListener('pagehide', () => Store.flush());
@@ -263,7 +291,9 @@
         // Only mark liked once delivery is CONFIRMED by the service.
         localStorage.setItem('icr_likes', JSON.stringify([...likedEmails(), email]));
         track('like-submitted');
+        if (comment) track('comment-submitted');
         markLiked();
+        showCounts();
         toast('Thanks, your like was delivered.');
       } catch (err) {
         btn.disabled = false;
@@ -337,7 +367,8 @@
     });
 
     // Author name, looked up on OpenAlex.
-    $('#authorSearchBtn').addEventListener('click', searchAuthorProfiles);
+    $('#authorSearchBtn').addEventListener('click', () => searchAuthorProfiles());
+    $('#authorSearchInput').addEventListener('input', suggestAuthors);
     $('#authorSearchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); searchAuthorProfiles(); } });
     $('#authorSearchResults').addEventListener('click', (e) => {
       const b = e.target.closest('[data-action="import-author"]'); if (!b) return;
@@ -345,6 +376,9 @@
       importAuthorWorks(b.dataset.id, b.dataset.name, b.dataset.source).finally(() => { b.disabled = false; });
     });
 
+    // The Scholar button opens this same page.
+    $('#scholarButton').href = window.Scholar.bookmarkletCode(location.origin + location.pathname);
+    $('#scholarButton').addEventListener('click', (e) => { e.preventDefault(); toast('Drag the button to the bookmarks bar, then click it on the Scholar profile page.'); });
     // If a Scholar URL was saved earlier, point the helper link at it.
     const savedUrl = Store.get().meta.scholarProfileUrl;
     if (savedUrl && /scholar\.google\./.test(savedUrl)) {
@@ -408,8 +442,28 @@
       await ingestParsed(parsed);
     } catch (err) {
       status('#importStatus', err.message, 'err');
-      if (err.__blocked) { $('#pasteCard').classList.add('attn'); $('#nameCard').classList.add('attn'); }
+      if (err.__blocked) { $('#buttonCard').classList.add('attn'); $('#buttonCard').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
     } finally { btn.disabled = false; }
+  }
+
+  /** Import the publication list the Scholar button packed into the address. */
+  async function importFromButton(data) {
+    history.replaceState(null, '', location.pathname + location.search);
+    setStep(1);
+    let parsed;
+    try { parsed = await window.Scholar.decodeShared(data); }
+    catch (err) { return status('#importStatus', 'The list from the Scholar button could not be read. Click the bookmark on the profile page again.', 'err'); }
+    if (!parsed.papers.length) return status('#importStatus', 'The Scholar button sent no publications. Open the profile page and click the bookmark again.', 'err');
+    const p = Store.get();
+    const other = p.papers.length && !p.meta.sample && p.meta.authorConfirmedName
+      && parsed.profileName && parsed.profileName.toLowerCase() !== p.meta.authorConfirmedName.toLowerCase();
+    if (other && !confirm(`This browser holds the project of “${p.meta.authorConfirmedName}”. Replace it with the ${pubs(parsed.papers.length)} of “${parsed.profileName}”?`)) {
+      return status('#importStatus', 'The stored project was kept.', 'ok');
+    }
+    status('#importStatus', `Imported ${pubs(parsed.papers.length)} with the Scholar button.`, 'ok');
+    toast(`${pubs(parsed.papers.length)} imported.`);
+    track('profile-imported');
+    await ingestParsed(parsed);
   }
 
   /** Import from pasted clipboard content (HTML flavor preferred, text fallback). */
@@ -430,29 +484,42 @@
     } catch (err) { status('#importStatus', err.message, 'err'); }
   }
 
-  async function searchAuthorProfiles() {
+  // Names are suggested while they are typed. Only the newest request is shown.
+  let suggestSeq = 0, suggestTimer = null;
+  function suggestAuthors() {
+    clearTimeout(suggestTimer);
+    const q = $('#authorSearchInput').value.trim();
+    if (q.length < 3) { suggestSeq++; $('#authorSearchResults').innerHTML = ''; return; }
+    suggestTimer = setTimeout(() => searchAuthorProfiles(true), 250);
+  }
+
+  async function searchAuthorProfiles(typing = false) {
+    clearTimeout(suggestTimer);
     const q = $('#authorSearchInput').value.trim();
     if (!q) return toast('Type your name first.');
+    const seq = ++suggestSeq;
     const box = $('#authorSearchResults');
-    box.innerHTML = '<p class="muted">Searching OpenAlex</p>';
+    if (!typing || !box.querySelector('.match')) box.innerHTML = '<p class="muted">Looking up names on OpenAlex</p>';
     let matches = [];
     let source = 'OpenAlex';
     let oaErr = null;
-    try { matches = await window.OpenAlex.searchAuthors(q, 8); }
+    try { matches = await window.OpenAlex.autocompleteAuthors(q, 10); }
     catch (err) { oaErr = err; }
-    // Automatic fallback: OpenAlex throttled/empty → try Semantic Scholar.
-    if (!matches.length) {
-      box.innerHTML = `<p class="muted">${oaErr ? 'OpenAlex did not answer. Trying Semantic Scholar.' : 'No match on OpenAlex. Trying Semantic Scholar.'}</p>`;
-      try {
-        matches = await window.SemanticScholar.searchAuthors(q, 8);
-        source = 'Semantic Scholar';
-      } catch (e2) { /* both failed */ }
+    if (seq !== suggestSeq) return;
+    // OpenAlex not reachable: Semantic Scholar, on a click or Enter only.
+    if (!matches.length && oaErr && !typing) {
+      box.innerHTML = '<p class="muted">OpenAlex did not answer. Trying Semantic Scholar.</p>';
+      try { matches = await window.SemanticScholar.searchAuthors(q, 8); source = 'Semantic Scholar'; }
+      catch (e2) { /* both failed */ }
+      if (seq !== suggestSeq) return;
     }
     if (!matches.length) {
-      box.innerHTML = `<p class="status err">No author profile was found${oaErr ? '. OpenAlex said: ' + window.Util.escapeHtml(oaErr.message) : ' for that name'}.</p>`;
+      box.innerHTML = oaErr
+        ? `<p class="status err">OpenAlex did not answer (${window.Util.escapeHtml(oaErr.message)}). Check the connection and try again.</p>`
+        : '<p class="muted">No author name on OpenAlex starts with that text. Type the first name first, as it is printed on papers.</p>';
       return;
     }
-    box.innerHTML = `<p class="muted">Profiles from <strong>${source}</strong>:</p>` + matches.map((a) => `
+    box.innerHTML = `<p class="muted">Names on <strong>${source}</strong> that start with “${window.Util.escapeHtml(q)}”:</p>` + matches.map((a) => `
       <div class="match">
         <div>
           <strong>${window.Util.escapeHtml(a.name)}</strong>
@@ -477,7 +544,7 @@
             status('#importStatus', `Importing publications from OpenAlex: ${fmtInt(n)}${total ? ' of ' + fmtInt(total) : ''}`));
       if (!works.length) throw new Error('No works found on that profile.');
       let p = Store.get();
-      // A real profile is never added to the made-up papers of the sample report.
+      // A profile is never added to the papers of the sample report.
       if (p.meta.sample) { Store.reset(); p = Store.get(); showSampleNote(); }
       // Additive merge: skip works already imported (by OpenAlex id or DOI), also as a version of a paper.
       const seen = new Set(p.papers.flatMap((x) => [x.openalexId, x.doi]

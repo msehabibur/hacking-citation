@@ -318,6 +318,38 @@
   }
 
   /**
+   * Author names that start with the typed text. The autocomplete endpoint is free, so it
+   * answers when the daily budget is used up. It matches from the start of a name, so
+   * "md habibur" is also asked as "md. habibur" and the two lists are joined.
+   */
+  async function autocompleteAuthors(text, limit = 10) {
+    const q = String(text || '').trim().replace(/\s+/g, ' ');
+    if (q.length < 2) return [];
+    const forms = [q];
+    const dotted = q.replace(/^([A-Za-z]{1,3})\s/, '$1. ');
+    if (dotted !== q) forms.push(dotted);
+    const undotted = q.replace(/^([A-Za-z]{1,3})\.\s*/, '$1 ');
+    if (undotted !== q) forms.push(undotted);
+    const lists = await Promise.all(forms.map((f) => fetchJSON(
+      `${AppConfig.openAlexBase}/autocomplete/authors?q=${encodeURIComponent(f)}&${mailtoParam()}`,
+      { retries: 1, bypassCircuit: true, quick: true }).then((r) => (r && r.results) || [], () => null)));
+    if (lists.every((l) => l === null)) throw new Error('OpenAlex did not answer');
+    const seen = new Set();
+    const out = [];
+    for (const a of lists.flat()) {
+      if (!a || !a.id || seen.has(a.id)) continue;
+      seen.add(a.id);
+      out.push({
+        openalexId: a.id, name: a.display_name || '', topInstitution: a.hint || null,
+        worksCount: a.works_count || 0, citedByCount: a.cited_by_count || 0,
+        orcid: a.external_id && /orcid\.org/.test(a.external_id) ? a.external_id : null,
+      });
+    }
+    // The longer records first: they are most often the profile that is looked for.
+    return out.sort((x, y) => y.worksCount - x.worksCount).slice(0, limit);
+  }
+
+  /**
    * Fetch journal-level metrics for a set of OpenAlex source ids.
    * Returns [{sourceId, name, issn_l, issn, metric}] where metric is
    * summary_stats.2yr_mean_citedness — a free, CiteScore/JIF-like proxy.
@@ -347,7 +379,7 @@
   }
 
   window.OpenAlex = {
-    getByDoi, getById, searchByTitle, getCitingWorks, getAuthorWorks, getFullAuthors, searchAuthors, getSources,
+    getByDoi, getById, searchByTitle, getCitingWorks, getAuthorWorks, getFullAuthors, searchAuthors, autocompleteAuthors, getSources,
     shapeWork, extractAuthors, extractKeywords, getExtras, getAuthor, hasKey,
   };
 })();

@@ -10,20 +10,21 @@ A browser tool for auditing independent citations. It reads the publication list
 
 **Live app:** https://msehabibur.github.io/hacking-citation/
 
-**Sample report:** https://msehabibur.github.io/hacking-citation/?sample opens a finished report of a made-up profile. It needs no profile and no key.
+**Sample report:** https://msehabibur.github.io/hacking-citation/?sample opens a finished report of the Google Scholar profile of the author of this tool, counted on 13 December 2026. It needs no profile and no key.
 
 ![Walkthrough of the app on a sample profile](assets/demo.webp)
 
-*Recording of the app on a sample profile. The names, papers and journals in it are made up.*
+*Recording of the app on a made-up profile. The names, papers and journals in it are made up.*
 
 ## How to use
 
 Open the live app, or run it on your computer with `python3 serve.py` and open `http://localhost:8080/`. The app has seven steps.
 
-1. **Import.** There are three ways:
+1. **Import.** There are four ways:
    - Paste the link of the Google Scholar profile, or an ORCID iD, and click **Import**.
+   - Drag the **Send to Citation Report** button to the bookmarks bar, open the Scholar profile and click the bookmark. It reads every page of the publication list in that tab and opens the tool with it.
    - Open the profile, click **Show more** until all papers are listed, copy the page, and paste it into the box.
-   - Type the author's name and import the publication list from OpenAlex.
+   - Type the author's name. Names on OpenAlex that start with the typed text are listed while you type, with the affiliation, the number of works and the ORCID iD. Import the right one.
 2. **Confirm author.** Check the name of the profile owner and the other spellings of it. They decide which citations are self-citations.
 3. **Review papers.** Each paper is matched to OpenAlex or Crossref to get its author list. A tentative match is left out of the analysis until you click **Use** on the right paper.
 4. **Coauthors and areas.** The coauthors, the research areas, the keyword map and the paper graph. This step needs no input.
@@ -31,7 +32,7 @@ Open the live app, or run it on your computer with `python3 serve.py` and open `
 6. **Run analysis.** The tool reads the citing papers of every paper and classifies each citation.
 7. **Results and export.** Read the results and download the reports.
 
-Google answers some requests with a robot check, so the link import can fail on the hosted page. When the tool runs on your computer, `serve.py` asks Google from your own address and the link is read.
+Google does not let a website read a Scholar profile, so on the hosted page a pasted Scholar link usually ends in a robot check. The Scholar bookmark reads the profile in your own Scholar tab, where Google answers. When the tool runs on your computer, `serve.py` asks Google from your own address and the link is read too.
 
 ## Long records
 
@@ -122,7 +123,7 @@ On macOS, `./start.command` starts the server and opens the browser, and `./stop
 node tests/run.mjs
 ```
 
-The suite has 53 tests and needs only Node. It includes a record of 50,000 citations read with a key and without one, and project files that are damaged or come from another tool.
+The suite has 55 tests and needs only Node. It includes a record of 50,000 citations read with a key and without one, and project files that are damaged or come from another tool.
 
 ## License
 

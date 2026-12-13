@@ -35,6 +35,7 @@ function loadApp(extraGlobals = {}) {
     setInterval,
     clearInterval,
     AbortController,
+    Response, TextEncoder, TextDecoder, CompressionStream, DecompressionStream, atob, btoa, Uint8Array,
     encodeURIComponent,
     decodeURIComponent,
     fetch: extraGlobals.fetch || (() => Promise.reject(new Error('unexpected fetch'))),
@@ -1249,6 +1250,59 @@ test('profile: no circle or name in a graph covers another, and every name stays
       links.map((l) => ({ a: pos[l.source], b: pos[l.target] })));
     assert.equal(boxes.filter(Boolean).length, n, `round ${round}: ${n - boxes.filter(Boolean).length} names had no place`);
   }
+});
+
+test('scholar: the Scholar button packs a profile that the tool reads back, and drops what is not Scholar', async () => {
+  const win = loadApp();
+  const S = win.Scholar;
+  const href = S.bookmarkletCode('https://msehabibur.github.io/hacking-citation/');
+  assert.ok(href.startsWith('javascript:'));
+  const code = decodeURIComponent(href.slice('javascript:'.length));
+  new Function(code);   // the bookmark is valid JavaScript
+  assert.ok(code.includes('"https://msehabibur.github.io/hacking-citation/"'));
+  const rows = Array.from({ length: 150 }, (_, i) => [`Paper ${i} – ü`, 'MH Rahman, A Other', `J. Phys. ${i}, 2021`, i % 7 ? '2021' : '',
+    String(i), `/citations?view_op=view_citation&citation_for_view=X:${i}`, i % 2 ? `https://scholar.google.com/scholar?cites=${i}` : 'javascript:alert(1)']);
+  rows.push(['', 'no title'], 'not a row', [42, {}, null]);
+  const json = JSON.stringify({ v: 1, n: 'Habibur Rahman', a: 'Lab', u: 'vkAPzB0AAAAJ', p: rows });
+  const packed = new Uint8Array(await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+  const b64 = Buffer.from(packed).toString('base64url');
+  const got = await S.decodeShared('z' + b64);
+  assert.equal(got.profileName, 'Habibur Rahman');
+  assert.equal(got.scholarUserId, 'vkAPzB0AAAAJ');
+  assert.equal(got.papers.length, 150);
+  assert.equal(got.papers[0].title, 'Paper 0 – ü');
+  assert.equal(got.papers[0].year, 2021);           // read from the venue when the year column is empty
+  assert.equal(got.papers[3].citedBy, 3);
+  assert.equal(got.papers[0].citedByUrl, null);      // a link that is not Scholar is dropped
+  assert.equal(got.papers[1].citedByUrl, 'https://scholar.google.com/scholar?cites=1');
+  assert.ok(got.papers[1].scholarUrl.startsWith('https://scholar.google.com/citations?'));
+  const plain = await S.decodeShared('j' + Buffer.from(json).toString('base64url'));
+  assert.equal(plain.papers.length, 150);
+  await assert.rejects(() => S.decodeShared('zAAAA'));
+  await assert.rejects(() => S.decodeShared('q' + b64));
+  await assert.rejects(() => S.decodeShared('j' + Buffer.from('{"p":5}').toString('base64url')));
+  assert.equal(S.fromShared({ p: [], u: 'bad id!' }).scholarUserId, null);
+});
+
+test('openalex: names are suggested from the free autocomplete, with and without the dot', async () => {
+  const asked = [];
+  const rec = (id, name, works) => ({ id: `https://openalex.org/${id}`, display_name: name, hint: 'Some University, USA',
+    works_count: works, cited_by_count: works * 10, external_id: id === 'A3' ? 'https://orcid.org/0000-0002-7705-984X' : null });
+  const win = loadApp({ fetch: async (url) => {
+    asked.push(decodeURIComponent(url));
+    assert.ok(url.includes('/autocomplete/authors?q='), 'only the free endpoint is used');
+    const results = /q=md\.%20/i.test(url) ? [rec('A2', 'Md. Habibur Rahman', 171), rec('A3', 'Md. Habibur Rahman', 83)]
+      : [rec('A1', 'Md Habibur Rahman', 189), rec('A3', 'Md. Habibur Rahman', 83)];
+    return new Response(JSON.stringify({ results }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  } });
+  const list = await win.OpenAlex.autocompleteAuthors('Md  Habibur Rahman');
+  assert.ok(asked.some((u) => u.includes('q=Md Habibur Rahman')) && asked.some((u) => u.includes('q=Md. Habibur Rahman')));
+  assert.deepEqual([...list.map((a) => a.openalexId.slice(-2))], ['A1', 'A2', 'A3']);   // joined, no record twice, longest first
+  assert.equal(list[2].orcid, 'https://orcid.org/0000-0002-7705-984X');
+  assert.equal(list[2].topInstitution, 'Some University, USA');
+  assert.deepEqual([...await win.OpenAlex.autocompleteAuthors('M')], []);
+  const down = loadApp({ fetch: async () => { throw new Error('offline'); } });
+  await assert.rejects(() => down.OpenAlex.autocompleteAuthors('Md Habibur'), /did not answer/);
 });
 
 /* ---------------- run ---------------- */
