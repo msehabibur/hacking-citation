@@ -352,44 +352,43 @@
       </div>
       <div id="resultTable" class="table-wrap"></div>
     </section>
+    <section class="about" id="about">
+      <h2>How to count independent citations from Google Scholar</h2>
+      <p>Google Scholar counts every citation of a paper, including self-citations and citations by coauthors. This tool
+      counts a citation as independent when the citing paper and the cited paper share no author. It reads the author
+      list of each paper and of each citing paper from OpenAlex and Crossref and compares them.</p>
+      <p>An example: you wrote a paper with Lee. A later paper by Lee and Patel cites it. That citation is dependent,
+      because Lee wrote both papers. A paper by Patel alone that cites the same paper is an independent citation. The rule
+      is applied to each pair of citing and cited paper.</p>
+      <p>Import a profile in step 1 with the Scholar button, the copied profile page or an author name on OpenAlex. Confirm
+      the name, review the paper matches and run the analysis. The report lists every citation with its authors, the shared
+      author when there is one and a link to the citing paper. It can be downloaded as PDF, Excel and CSV files, together
+      with an evidence pack of highlighted Scholar pages and citation examples. Researchers use these files in tenure and
+      promotion files, grant applications and EB-1A, NIW and O-1 petitions. The tool reports counts from public records
+      and gives no legal or immigration advice.</p>
+      <h3>Questions</h3>
+      <details><summary>Does a citation by a past coauthor count as independent?</summary>
+      <p>Only when the coauthor is not an author of the cited paper. The authors of each pair of papers are compared,
+      so a coauthor of one paper can give independent citations to another paper.</p></details>
+      <details><summary>Why is the total lower than on Google Scholar?</summary>
+      <p>Google Scholar also counts theses, reports, books and web copies that have no record in OpenAlex, so their authors
+      cannot be checked. A preprint and its published version are counted once. Citations whose author list cannot be
+      read are marked unverified and are left out of the independent share.</p></details>
+      <details><summary>Why does a pasted Scholar link fail?</summary>
+      <p>Google does not let a website read a Scholar profile. Drag the Send to Citation Report button to the bookmarks
+      bar, open the profile and click the bookmark. It reads the profile in your own Scholar tab.</p></details>
+      <details><summary>Is my profile sent to a server?</summary>
+      <p>No. The analysis runs in the browser. The tool asks OpenAlex, Crossref and, when ticked, Semantic Scholar for
+      author lists and citing papers.</p></details>
+      <details><summary>Is it free?</summary>
+      <p>Yes. The tool is free and open source under the MIT license. A free OpenAlex key raises the daily limit for long
+      records.</p></details>
+    </section>
   </main>
 </div>
 
 <div id="rateBanner" class="rate-banner" hidden></div>
 <div id="toast" class="toast" hidden></div>
-
-<section class="about" id="about">
-  <h2>How to count independent citations from Google Scholar</h2>
-  <p>Google Scholar counts every citation of a paper, including self-citations and citations by coauthors. This tool
-  counts a citation as independent when the citing paper and the cited paper share no author. It reads the author
-  list of each paper and of each citing paper from OpenAlex and Crossref and compares them.</p>
-  <p>An example: you wrote a paper with Lee. A later paper by Lee and Patel cites it. That citation is dependent,
-  because Lee wrote both papers. A paper by Patel alone that cites the same paper is an independent citation. The rule
-  is applied to each pair of citing and cited paper.</p>
-  <p>Import a profile in step 1 with the Scholar button, the copied profile page or an author name on OpenAlex. Confirm
-  the name, review the paper matches and run the analysis. The report lists every citation with its authors, the shared
-  author when there is one and a link to the citing paper. It can be downloaded as PDF, Excel and CSV files, together
-  with an evidence pack of highlighted Scholar pages and citation examples. Researchers use these files in tenure and
-  promotion files, grant applications and EB-1A, NIW and O-1 petitions. The tool reports counts from public records
-  and gives no legal or immigration advice.</p>
-  <h3>Questions</h3>
-  <details><summary>Does a citation by a past coauthor count as independent?</summary>
-  <p>Only when the coauthor is not an author of the cited paper. The authors of each pair of papers are compared,
-  so a coauthor of one paper can give independent citations to another paper.</p></details>
-  <details><summary>Why is the total lower than on Google Scholar?</summary>
-  <p>Google Scholar also counts theses, reports, books and web copies that have no record in OpenAlex, so their authors
-  cannot be checked. A preprint and its published version are counted once. Citations whose author list cannot be
-  read are marked unverified and are left out of the independent share.</p></details>
-  <details><summary>Why does a pasted Scholar link fail?</summary>
-  <p>Google does not let a website read a Scholar profile. Drag the Send to Citation Report button to the bookmarks
-  bar, open the profile and click the bookmark. It reads the profile in your own Scholar tab.</p></details>
-  <details><summary>Is my profile sent to a server?</summary>
-  <p>No. The analysis runs in the browser. The tool asks OpenAlex, Crossref and, when ticked, Semantic Scholar for
-  author lists and citing papers.</p></details>
-  <details><summary>Is it free?</summary>
-  <p>Yes. The tool is free and open source under the MIT license. A free OpenAlex key raises the daily limit for long
-  records.</p></details>
-</section>
 
 <footer class="footer">
   <p class="credit">Created by <strong>Md Habibur Rahman</strong> ·
