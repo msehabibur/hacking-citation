@@ -1322,6 +1322,61 @@ test('profile: a paper with more than 30 authors adds no coauthors, unless every
   assert.equal(onlyBig.largePapers.length, 0);
 });
 
+/* ---------------- use counts (scripts/usage.mjs, js/stats.js) ---------------- */
+test('usage: daily counts split a range until each day is known, and agree with the range total', async () => {
+  const U = await import('../scripts/usage.mjs');
+  const truth = { '2026-07-12': 300, '2026-07-13': 133, '2026-08-20': 7, '2026-12-13': 19 };
+  let calls = 0;
+  const get = async (p, from, to) => {
+    calls++;
+    assert.ok(from < to);
+    return Object.entries(truth).filter(([d]) => d >= from && d < to).reduce((a, [, n]) => a + n, 0);
+  };
+  const days = await U.dailyCounts(get, 'TOTAL', '2026-07-01', '2026-12-14');
+  assert.deepEqual(days, truth);
+  assert.ok(calls < 40, `${calls} requests`);
+  // The real counter also counts the first hour of the end day, so 10 Jul and 11 Jul of the likes
+  // asked one by one give 6 + 4 while both together give 9. Days stay whole and add up.
+  const early = { '2026-07-13': 1 };                         // one of the 133 on 13 Jul, just after midnight
+  const edgy = async (p, from, to) => (await get(p, from, to)) + (early[to] || 0);
+  const shifted = await U.dailyCounts(edgy, 'TOTAL', '2026-07-01', '2026-12-14');
+  assert.ok(Object.values(shifted).every((n) => n > 0));
+  assert.equal(Object.values(shifted).reduce((a, b) => a + b, 0), await edgy('TOTAL', '2026-07-01', '2026-12-14'));
+  assert.deepEqual(await U.dailyCounts(async () => 0, 'TOTAL', '2026-07-01', '2026-12-14'), {});
+  // A later run asks only about the days from two before the last run, and keeps older days.
+  const asked = [];
+  const old = { through: '2026-12-13', metrics: { visits: { '2026-07-12': 300, '2026-12-13': 19 } } };
+  const next = await U.update(old, async (p, from, to) => { asked.push(to); return p === 'TOTAL' && from <= '2026-12-14' && to > '2026-12-14' ? 5 : 0; }, '2026-12-14');
+  assert.ok(asked.every((d) => d >= '2026-12-11'));
+  assert.deepEqual(next.metrics.visits, { '2026-07-12': 300, '2026-12-14': 5 });
+  assert.equal(next.through, '2026-12-14');
+  // A counter that refuses twice is asked again; 404 means no events yet.
+  let n = 0;
+  const flaky = U.counterGetter({ pause: 1, fetchImpl: async () => (++n < 3 ? { ok: false, status: 503 } : { ok: true, status: 200, json: async () => ({ count: '12' }) }) });
+  assert.equal(await flaky('TOTAL', '2026-07-01', '2026-07-02'), 12);
+  assert.equal(await U.counterGetter({ pause: 1, fetchImpl: async () => ({ ok: false, status: 404 }) })('x', 'a', 'b'), 0);
+  assert.match(U.chartSvg({ through: '2026-12-13', metrics: { visits: truth, reports: { '2026-07-12': 80 } } }), /459 visits and 80 reports made from 12 Jul 2026 to 13 Dec 2026/);
+});
+
+test('usage: the dashboard bins days and weeks, and its axis steps are round', () => {
+  const win = loadApp();
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/stats.js'), 'utf8'), vm.createContext({ window: win, URLSearchParams, Promise }));
+  const V = win.UsageView;
+  const data = { through: '2026-12-13', metrics: { visits: { '2026-07-12': 300, '2026-07-13': 133, '2026-12-13': 19 }, likes: { '2026-12-12': 2 } } };
+  const weeks = V.bins(data, 'visits', 'all');
+  assert.equal(weeks[0].start, '2026-07-06');                // Monday
+  assert.equal(weeks[0].count, 300);                         // Sunday 12 Jul
+  assert.equal(weeks[1].count, 133);                         // Monday 13 Jul starts a new week
+  assert.equal(weeks.reduce((a, b) => a + b.count, 0), 452);
+  const month = V.bins(data, 'likes', '30');
+  assert.equal(month.length, 30);
+  assert.equal(month[29].start, '2026-12-13');
+  assert.equal(month[28].count, 2);
+  assert.deepEqual({ ...V.ticks(433) }, { top: 500, step: 100 });
+  assert.deepEqual({ ...V.ticks(3) }, { top: 3, step: 1 });
+  assert.deepEqual({ ...V.ticks(0) }, { top: 4, step: 1 });
+});
+
 /* ---------------- run ---------------- */
 let passed = 0;
 let failed = 0;

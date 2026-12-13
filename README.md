@@ -7,6 +7,8 @@
 [![live app](https://img.shields.io/badge/live%20app-open-DB2777)](https://msehabibur.github.io/hacking-citation/)
 [![sample report](https://img.shields.io/badge/sample%20report-open-15803D)](https://msehabibur.github.io/hacking-citation/?sample)
 
+<div align="justify">
+
 The tool reads the publication list of a Google Scholar profile, finds the author list of each paper and of each
 citing paper in OpenAlex and Crossref, and labels each citation as independent, dependent or unverified. It also
 shows the coauthors, research areas, keyword map and paper graph of the profile. Everything runs in the browser.
@@ -14,9 +16,12 @@ shows the coauthors, research areas, keyword map and paper graph of the profile.
 Live app: https://msehabibur.github.io/hacking-citation/
 
 <p align="center"><b>Use of the tool, updated live:</b>
-<a href="https://msehabibur.github.io/hacking-citation/"><img alt="visits" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fopensci.goatcounter.com%2Fcounter%2FTOTAL.json&query=%24.count&label=visits&color=0891B2&cacheSeconds=600"></a>
-<a href="https://msehabibur.github.io/hacking-citation/"><img alt="likes" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fopensci.goatcounter.com%2Fcounter%2Flike-submitted.json&query=%24.count&label=likes&color=DB2777&cacheSeconds=600"></a>
-<a href="https://msehabibur.github.io/hacking-citation/"><img alt="reports made" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fopensci.goatcounter.com%2Fcounter%2Fanalysis-completed.json&query=%24.count&label=reports%20made&color=15803D&cacheSeconds=600"></a>
+<a href="https://msehabibur.github.io/hacking-citation/stats.html"><img alt="visits" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fopensci.goatcounter.com%2Fcounter%2FTOTAL.json&query=%24.count&label=visits&color=0891B2&cacheSeconds=600"></a>
+<a href="https://msehabibur.github.io/hacking-citation/stats.html"><img alt="likes" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fopensci.goatcounter.com%2Fcounter%2Flike-submitted.json&query=%24.count&label=likes&color=DB2777&cacheSeconds=600"></a>
+<a href="https://msehabibur.github.io/hacking-citation/stats.html"><img alt="reports made" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fopensci.goatcounter.com%2Fcounter%2Fanalysis-completed.json&query=%24.count&label=reports%20made&color=15803D&cacheSeconds=600"></a>
+<br><br>
+<a href="https://msehabibur.github.io/hacking-citation/stats.html"><img alt="Visits per week" src="https://raw.githubusercontent.com/msehabibur/hacking-citation/stats/usage.svg" width="820"></a>
+<br><a href="https://msehabibur.github.io/hacking-citation/stats.html">Open the dashboard</a>: visits, reports, imports and likes per day and per week.
 </p>
 
 ![Walkthrough of the app on a made-up profile](assets/demo.webp)
@@ -25,28 +30,40 @@ The recording uses a made-up profile. The sample report linked above is the Scho
 
 ## How to use
 
-1. **Import** the profile with the Scholar button, the copied profile page, an ORCID iD or an author name.
+There are four ways to bring a profile in. Each one ends on step 3, where the papers are reviewed. The clips use a
+made-up profile.
+
+**1. Scholar button.** Drag **Send to Citation Report** from step 1 to the bookmarks bar, open the Scholar profile
+and click the bookmark. It reads every page of the publication list in your own Scholar tab and opens the tool with
+it. Google does not let a website read a Scholar profile, so a pasted Scholar link usually fails on the hosted page.
+
+![The Scholar button: drag it to the bookmarks bar, then click it on the profile](assets/way-button.webp)
+
+**2. Copied profile page.** Open the profile, click **Show more** until all papers are listed, copy the whole page and
+paste it into the box.
+
+![The copied profile page pasted into the box](assets/way-paste.webp)
+
+**3. ORCID iD or OpenAlex link.** Paste it into the link box and click **Import**. The works are read from OpenAlex.
+
+![An ORCID iD in the link box](assets/way-orcid.webp)
+
+**4. Author name.** Names on OpenAlex that start with the typed text are listed while you type, with institution,
+works and ORCID iD.
+
+![An author name in the name finder](assets/way-name.webp)
+
+On your own computer, `python3 serve.py` also reads a pasted Scholar link.
+
+<details>
+<summary>The steps after the import</summary>
+
 2. **Confirm** the name of the owner and its other spellings.
 3. **Review** the paper matches. A tentative match stays out until you click **Use**.
 4. **Coauthors and areas** are built with no input.
 5. **Impact factors** are optional: upload a journal list or use the OpenAlex metric.
 6. **Run** the analysis.
 7. **Download** the PDF, Excel, CSV and evidence pack.
-
-<details>
-<summary>Four ways to import a profile</summary>
-
-- **Scholar button.** Drag **Send to Citation Report** from step 1 to the bookmarks bar, open the Scholar profile
-  and click the bookmark. It reads every page of the publication list in your own Scholar tab and opens the tool
-  with it. Google does not let a website read a Scholar profile, so a pasted Scholar link usually fails on the
-  hosted page.
-- **Copied page.** Open the profile, click **Show more** until all papers are listed, copy the page and paste it
-  into the box.
-- **ORCID iD or OpenAlex link** in the link box. The works are read from OpenAlex.
-- **Author name.** Names on OpenAlex that start with the typed text are listed while you type, with affiliation,
-  works and ORCID iD.
-
-On your own computer, `python3 serve.py` also reads a pasted Scholar link.
 </details>
 
 ## Classification
@@ -117,6 +134,7 @@ A paper with more than 30 authors, such as a hackathon report, adds no coauthors
 ```
 hacking-citation/
 ├── index.html          the page
+├── stats.html          dashboard of tool use
 ├── css/styles.css
 ├── js/
 │   ├── core/           requests, budget, name matching
@@ -125,7 +143,8 @@ hacking-citation/
 │   ├── report/         CSV, Excel, PDF and evidence pack
 │   └── app/            project state, rendering, controller
 ├── assets/             sample report and pictures
-├── tests/run.mjs       56 tests, Node only, run on every push
+├── scripts/usage.mjs   daily use counts for the dashboard, run every six hours
+├── tests/run.mjs       58 tests, Node only, run on every push
 ├── serve.py            local server with the Scholar proxy
 └── 404.html, sitemap.xml
 ```
@@ -135,7 +154,7 @@ hacking-citation/
 
 ```bash
 python3 serve.py          # then open http://localhost:8080/
-node tests/run.mjs        # 56 tests
+node tests/run.mjs        # 58 tests
 ```
 
 On macOS, `./start.command` starts the server and opens the browser, and `./stop.command` stops it. The tests
@@ -145,3 +164,5 @@ include a record of 50,000 citations and damaged project files.
 ## License
 
 MIT
+
+</div>

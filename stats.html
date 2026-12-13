@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Use of the Independent Citation Report</title>
+  <meta name="description" content="How many people visit the Independent Citation Report, make reports and leave likes, per day and per week." />
+  <link rel="canonical" href="https://msehabibur.github.io/hacking-citation/stats.html" />
+  <link rel="stylesheet" href="css/styles.css?v=1.6.8" />
+  <link rel="icon" type="image/png" href="assets/favicon.png" />
+  <style>
+    .dash { max-width: 1320px; margin: 0 auto; padding: 0 22px 40px; }
+    .dash-note { color: var(--muted); font-size: 15px; margin: 0 0 14px; }
+    .ranges { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 14px; }
+    .ranges button { font-size: 15px; padding: 6px 16px; border-radius: 999px; border: 1px solid var(--line);
+      background: var(--card); color: var(--ink); cursor: pointer; }
+    .ranges button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+    .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .tile { text-align: left; padding: 12px 16px; border: 1px solid var(--line); border-radius: 12px;
+      background: #fff; cursor: pointer; font: inherit; color: var(--ink); }
+    .tile:hover { border-color: var(--brand); }
+    .tile[aria-pressed="true"] { border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); }
+    .tile .t-label { display: block; font-size: 15px; color: var(--muted); }
+    .tile .t-value { display: block; font-size: 32px; font-weight: 600; line-height: 1.2; }
+    .chart-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px 12px; background: #fff; }
+    .chart-card h2 { font-size: 22px; margin: 0; }
+    .chart-sub { color: var(--muted); font-size: 15px; margin: 2px 0 8px; }
+    .chart-wrap { position: relative; }
+    .chart-wrap.loading { opacity: .5; }
+    #chart { display: block; width: 100%; height: 320px; }
+    #chart .bar { fill: var(--brand); pointer-events: none; }
+    #chart .hit { fill: transparent; cursor: default; outline: none; }
+    #chart .hit:hover + .bar, #chart .hit:focus + .bar, #chart .bar.on { fill: #22a6c6; }
+    #chart text { font-size: 13px; fill: var(--muted); font-family: inherit; }
+    #chart .grid { stroke: #e5e9ef; stroke-width: 1; }
+    #chart .base { stroke: #c9d1db; stroke-width: 1; }
+    .tip { position: absolute; pointer-events: none; background: #fff; border: 1px solid var(--line); border-radius: 8px;
+      padding: 6px 10px; box-shadow: 0 4px 14px rgba(17, 24, 39, .12); font-size: 14px; white-space: nowrap; }
+    .tip b { display: block; font-size: 18px; font-weight: 600; }
+    .tip span { color: var(--muted); }
+    .table-view { margin-top: 14px; }
+    .table-view summary { cursor: pointer; color: var(--brand); }
+    .table-view table { border-collapse: collapse; margin-top: 8px; font-size: 15px; font-variant-numeric: tabular-nums; }
+    .table-view th, .table-view td { padding: 4px 14px 4px 0; border-bottom: 1px solid var(--line); text-align: right; }
+    .table-view th:first-child, .table-view td:first-child { text-align: left; }
+    .table-view th { font-weight: 400; color: var(--muted); }
+  </style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <img class="logo-img" src="assets/favicon.png" alt="" />
+    <div>
+      <h1>Use of the Independent Citation Report</h1>
+      <p class="sub" id="liveLine">Visits, reports and likes since July 2026</p>
+    </div>
+  </div>
+  <div class="top-actions">
+    <a class="btn primary" href="./">Open the tool</a>
+    <a class="btn ghost" href="https://github.com/msehabibur/hacking-citation" target="_blank" rel="noopener">Code on GitHub</a>
+  </div>
+</header>
+
+<main class="dash">
+  <p class="dash-note">The counts come from GoatCounter, which keeps no cookies and no personal data. The daily numbers are read every six hours; the totals at the top are read when this page opens.</p>
+  <div class="ranges" role="group" aria-label="Time range">
+    <button type="button" data-range="30" aria-pressed="false">Last 30 days</button>
+    <button type="button" data-range="90" aria-pressed="false">Last 90 days</button>
+    <button type="button" data-range="all" aria-pressed="true">All time</button>
+  </div>
+  <div class="tiles" id="tiles" role="group" aria-label="What to plot"></div>
+  <section class="chart-card">
+    <h2 id="chartTitle">Visits per week</h2>
+    <p class="chart-sub" id="chartSub">Loading the daily counts.</p>
+    <div class="chart-wrap loading" id="chartWrap">
+      <svg id="chart" role="img" aria-label="Column chart"></svg>
+      <div class="tip" id="tip" hidden></div>
+    </div>
+    <details class="table-view">
+      <summary>Table of the numbers</summary>
+      <table id="table"></table>
+    </details>
+  </section>
+</main>
+
+<footer class="footer">
+  <p class="credit">Created by <strong>Md Habibur Rahman</strong> · <a href="./">Independent Citation Report</a></p>
+</footer>
+<script src="js/stats.js?v=1.6.8"></script>
+</body>
+</html>

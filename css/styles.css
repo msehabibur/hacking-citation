@@ -31,6 +31,7 @@ code { background: var(--card); padding: 1px 6px; border-radius: 6px; font: .82e
 a { color: var(--brand); }
 strong, b { font-weight: 700; }
 button, input, select { font-family: inherit; }
+p, li, dd, .muted { text-align: justify; }
 
 /* Top bar */
 .topbar { display: flex; justify-content: space-between; align-items: center; gap: 16px;
@@ -51,7 +52,8 @@ button, input, select { font-family: inherit; }
 .feedback-bar .fb-comment { flex: 1 1 220px; }
 .feedback-bar .btn { padding: 5px 14px; font-size: 15px; }
 .feedback-bar.liked { background: #ecf7ef; border-color: #c4e3cd; }
-.fb-counts { font-size: 15px; color: var(--muted); margin-left: auto; padding-right: 6px; white-space: nowrap; }
+.fb-counts { font-size: 15px; color: var(--muted); margin-left: auto; padding-right: 6px; white-space: nowrap; text-decoration: none; }
+.fb-counts:hover { color: var(--brand); text-decoration: underline; }
 @media (max-width: 1320px) { .feedback-bar { margin: 0 22px; } }
 @media (max-width: 900px) { .feedback-bar { border-radius: var(--radius); } }
 
