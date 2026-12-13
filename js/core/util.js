@@ -14,10 +14,24 @@ const AppConfig = {
   openAlexApiKey: '',     // optional free OpenAlex api_key (from localStorage)
   s2ApiKey: '',           // optional Semantic Scholar API key (from localStorage)
   institutionalProxy: '', // optional EZproxy prefix for one-click full-text access
-  version: '1.5.2',
+  version: '1.6.0',
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const REQUEST_TIMEOUT = 60000;   // a request with no answer after a minute is given up and tried again
+
+/** fetch() that gives up after REQUEST_TIMEOUT, so a stalled connection cannot hang a run. */
+async function fetchTimed(url, init) {
+  if (typeof AbortController === 'undefined') return fetch(url, init);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT);
+  try { return await fetch(url, { ...init, signal: ctrl.signal }); }
+  catch (e) {
+    if (e && e.name === 'AbortError') throw new Error('The server did not answer within a minute.');
+    throw e;
+  } finally { clearTimeout(timer); }
+}
 
 // OpenAlex bills API use against a daily budget (1 credit per list call, 10 per
 // search, single records free). Without a key the budget is 1,000 credits a day
@@ -85,7 +99,7 @@ async function fetchJSON(url, { retries = 5, headers = {}, bypassCircuit = false
   let lastErr;
   while (attempt <= retries) {
     try {
-      const res = await fetch(url, { headers: { Accept: 'application/json', ...headers } });
+      const res = await fetchTimed(url, { headers: { Accept: 'application/json', ...headers } });
       if (isOA) noteBudget(res);
       if (res.status === 429 || res.status >= 500) {
         const body = res.status === 429 ? await readBody(res) : null;
@@ -198,7 +212,7 @@ function isValidDoi(doi) {
 
 /** Loose title normalization for comparison. */
 function normTitle(t) {
-  return (t || '')
+  return String(t == null ? '' : t)
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
@@ -305,7 +319,8 @@ function pdfSafe(s) {
 /** 48213 -> "48,213". */
 function fmtInt(n) {
   const v = Number(n);
-  return Number.isFinite(v) ? v.toLocaleString('en-US') : String(n == null ? '' : n);
+  if (Number.isFinite(v)) return v.toLocaleString('en-US');
+  return n == null || (typeof n === 'number' && Number.isNaN(n)) ? '' : String(n);
 }
 
 /** Run fn once the calls stop for `ms`. */
@@ -326,8 +341,15 @@ function escapeHtml(s) {
 /** A paper that counts: ticked in step 3, and no second entry of another paper (see Resolver.linkDuplicates). */
 function counted(p) { return !!(p && p.include && !p.duplicateOf); }
 
+/**
+ * A paper whose citations can be read: counted, matched to an OpenAlex record,
+ * with an author list. A tentative match (resolveStatus "ambiguous") waits
+ * until the user confirms it in step 3.
+ */
+function ready(p) { return counted(p) && !!(p.authorsVerified && p.openalexId) && p.resolveStatus !== 'ambiguous'; }
+
 window.Util = {
-  AppConfig, sleep, fetchJSON, mapLimit, normalizeDoi, isValidDoi, normTitle, counted,
+  AppConfig, sleep, fetchJSON, mapLimit, normalizeDoi, isValidDoi, normTitle, counted, ready,
   titleSimilarity, normIssn, uid, nowIso, escapeHtml, cleanText, pdfSafe,
   oaBudget, resetIn, fmtInt, debounce,
 };

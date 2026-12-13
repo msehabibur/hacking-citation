@@ -18,7 +18,7 @@
  * run that stops early (daily OpenAlex budget) is resumed where it stopped.
  */
 (function () {
-  const { normalizeDoi, normTitle, mapLimit, nowIso, uid, counted } = window.Util;
+  const { normalizeDoi, normTitle, mapLimit, nowIso, uid, counted, ready } = window.Util;
 
   function dedupeKey(w) {
     if (w.doi) return 'doi:' + normalizeDoi(w.doi);
@@ -70,6 +70,7 @@
 
   const LONG_LIST = 100;       // OpenAlex list responses stop at 100 authors per work
   const FULL_LIST_CAP = 600;   // full author lists fetched in one run (free single-record lookups)
+  const REST_CAP = 5000;       // names beyond the first 100 that are kept with a citation record
 
   /** Everything about a cited paper that is reused for each of its citing papers. */
   function citedContext(citedPaper, matcher) {
@@ -245,11 +246,50 @@
     const kept = new Set(rec.citingAuthors);
     rec.citingAuthorCount = full.length;
     rec.fullListChecked = true;
+    // The names beyond the first 100 stay with the record, so a later change of the
+    // cited paper's author list or of the aliases is checked against all of them.
+    const rest = full.map((a) => a && a.name).filter((n) => n && !kept.has(n));
+    if (rest.length <= REST_CAP) rec.citingAuthorsRest = rest;
     rec.sharedBeyond = cls.sharedAuthors.filter((s) => !kept.has(s.citing));
     rec.classification = cls.classification;
     rec.sharedAuthors = cls.sharedAuthors;
     rec.justification = cls.justification;
     rec.verifiedAuthorList = cls.verified;
+  }
+
+  const PREPRINT = /preprint|posted-content/i;
+  const surnames = (names, matcher) => new Set((names || []).map((n) => matcher._parse(n).last).filter(Boolean));
+
+  /**
+   * The record of the same citing paper among those with the same title: the
+   * years are at most two apart and at least half of the authors are on both.
+   * A short title ("Preface", "Editorial") is never joined.
+   */
+  function sameCitingWork(cw, list, matcher) {
+    if (!list || normTitle(cw.title).split(' ').length < 4) return null;
+    const mine = surnames((cw.authors || []).filter((a) => a && a.name).map((a) => a.name), matcher);
+    if (!mine.size) return null;
+    for (const rec of list) {
+      if (cw.year && rec.year && Math.abs(cw.year - rec.year) > 2) continue;
+      const theirs = surnames(rec.citingAuthors, matcher);
+      let both = 0;
+      for (const s of mine) if (theirs.has(s)) both++;
+      if (theirs.size && both * 2 >= Math.min(mine.size, theirs.size)) return rec;
+    }
+    return null;
+  }
+
+  /** A record first seen as a preprint takes the venue, year and DOI of its published version. */
+  function preferPublished(rec, cw, sourceIds) {
+    rec.versionsJoined = (rec.versionsJoined || 1) + 1;
+    if (typeof cw.citedByCount === 'number') rec.citingCitedByCount = Math.max(rec.citingCitedByCount || 0, cw.citedByCount);
+    if (!PREPRINT.test(rec.type || '') || PREPRINT.test(cw.type || '')) return;
+    Object.assign(rec, {
+      year: cw.year || rec.year, venue: cw.venue || rec.venue, doi: cw.doi || rec.doi,
+      issn_l: cw.issn_l || null, issn: cw.issn || [], type: cw.type || rec.type,
+      sourceUrl: cw.sourceUrl || rec.sourceUrl, sourceId: cw.sourceId || null, isReview: isReviewType(cw),
+    });
+    if (cw.sourceId) sourceIds.add(cw.sourceId);
   }
 
   /**
@@ -258,11 +298,12 @@
    * that is already listed there is dropped. Nothing is fetched.
    */
   function foldDuplicates(papers, citations) {
-    const byId = new Map((papers || []).map((p) => [p.id, p]));
+    const byId = new Map((papers || []).filter(Boolean).map((p) => [p.id, p]));
     const mainOf = (c) => {
       const p = byId.get(c.citedPaperId);
       return p && p.include && p.duplicateOf ? byId.get(p.duplicateOf) : null;
     };
+    if (!Array.isArray(citations)) return [];
     if (!citations.some(mainOf)) return citations;
     const key = (c) => (c.doi ? 'doi:' + normalizeDoi(c.doi) : (c.sourceUrl ? 'url:' + c.sourceUrl : 'ti:' + normTitle(c.citingTitle) + ':' + (c.year || '')));
     const have = new Map();
@@ -291,14 +332,15 @@
    *                            papers it finished are kept and only the rest are fetched.
    */
   async function analyze(project, opts = {}) {
-    const { onProgress = () => {}, useS2 = false, impactIndex = null, autoImpact = true, prior = null } = opts;
+    const { onProgress = () => {}, useS2 = false, impactIndex = null, autoImpact = true, prior = null, cancelled = () => false } = opts;
     const matcher = new window.Names.NameMatcher(project.aliases || []);
     // Several profile entries of one paper are read once.
     window.Resolver.linkDuplicates(project.papers);
-    const papers = (project.papers || []).filter((p) => counted(p) && p.authorsVerified && p.openalexId);
-    const skipped = (project.papers || []).filter((p) => counted(p) && !(p.authorsVerified && p.openalexId));
+    const papers = (project.papers || []).filter(ready);
+    const skipped = (project.papers || []).filter((p) => counted(p) && !ready(p));
 
     const citations = [];
+    let joinedVersions = 0;   // citing papers that OpenAlex holds twice, as a preprint and as the published paper
     const done = new Set();
     const incomplete = [];
     const sourceIds = new Set();
@@ -335,13 +377,19 @@
       const longList = [];
       const seen = new Set();
       const seenTitleYear = new Set();
+      const byTitle = new Map();   // normalized title -> the records with it
       const add = (cw, db) => {
+        if (!cw) return;
         const key = dedupeKey(cw);
         const nt = normTitle(cw.title);
         const ty = nt ? `${nt}:${cw.year || ''}` : null;
         if (seen.has(key) || (db !== 'OpenAlex' && ty && seenTitleYear.has(ty))) return;
         seen.add(key);
         if (ty) seenTitleYear.add(ty);
+        // OpenAlex keeps a preprint and its published version as two works. Both cite
+        // the paper, and they are one citing paper.
+        const twin = sameCitingWork(cw, byTitle.get(nt), matcher);
+        if (twin) { joinedVersions++; preferPublished(twin, cw, sourceIds); return; }
         cw.sourceDb = db;
         if (cw.sourceId) sourceIds.add(cw.sourceId);
         const cls = classifyOne(paper, cw, matcher, ctx);
@@ -349,6 +397,7 @@
         rec.sourceId = cw.sourceId || null;
         if (cw.authorsTruncated && rec.classification === 'independent') longList.push(rec);
         recs.push(rec);
+        if (nt) { const list = byTitle.get(nt); if (list) list.push(rec); else byTitle.set(nt, [rec]); }
       };
 
       // The paper's own record first, then its other OpenAlex records (a preprint
@@ -396,6 +445,8 @@
     async function runList(list) {
       const out = [];
       for (let i = 0; i < list.length; i++) {
+        // The project was replaced while this ran: nothing more is fetched.
+        if (!stopped && cancelled()) stopped = { reason: 'cancelled', message: 'The run was stopped because the paper list changed.' };
         if (stopped) { out.push(list[i]); continue; }
         try { await processPaper(list[i], papers.length - todo.length + i, papers.length); }
         catch (e) {
@@ -438,7 +489,7 @@
     const summary = computeSummary(citations, perPaper, skipped);
     return { citations, perPaper, skipped: skipped.map((p) => ({ id: p.id, title: p.title, reason: p.resolveStatus })),
       fetchFailed: failed.map((p) => ({ id: p.id, title: p.canonicalTitle || p.title })),
-      stopped, incomplete, donePaperIds,
+      stopped, incomplete, donePaperIds, joinedVersions,
       summary, runAt: nowIso(), analyzedPaperCount: papers.length - failed.length,
       impactIndexUsed: indexUsed, impactSource: indexUsed ? indexUsed.source : null };
   }
@@ -447,6 +498,8 @@
 
   /** Compute every requested breakdown from the citation list. */
   function computeSummary(citations, perPaper, skipped) {
+    citations = (Array.isArray(citations) ? citations : []).filter((c) => c && typeof c === 'object');
+    skipped = Array.isArray(skipped) ? skipped : [];
     const s = {
       totalCitations: citations.length,
       totalVerified: 0, totalIndependent: 0, totalDependent: 0, totalUnverified: 0,
@@ -498,7 +551,8 @@
 
       const countries = new Set();
       const insts = new Set();
-      for (const a of (c.citingAuthorObjs || [])) {
+      for (const a of (Array.isArray(c.citingAuthorObjs) ? c.citingAuthorObjs : [])) {
+        if (!a) continue;
         (a.countries || []).forEach((x) => countries.add(x));
         (a.institutions || []).forEach((x) => insts.add(x));
       }
@@ -512,7 +566,8 @@
         s.highlyCited++; if (ind) s.independentHighlyCited++;
       }
     }
-    s.independentRatio = s.totalVerified ? s.totalIndependent / s.totalVerified : 0;
+    // With no classified citation there is no ratio to show.
+    s.independentRatio = s.totalVerified ? s.totalIndependent / s.totalVerified : null;
     s.perPaper = perPaper;
     s.highlyCitedThreshold = HIGHLY_CITED;
     return s;
@@ -524,11 +579,15 @@
     if (c.manualVerified) return;
     // A long list that could not be read in full stays unverified.
     if (c.authorsTruncated && !c.fullListChecked) return;
-    const citingWork = { authors: c.citingAuthorObjs || (c.citingAuthors || []).map((n) => ({ name: n })),
-      type: c.type, publicationTypes: [] };
+    const first = Array.isArray(c.citingAuthorObjs) ? c.citingAuthorObjs
+      : (Array.isArray(c.citingAuthors) ? c.citingAuthors : []).map((n) => ({ name: n }));
+    const rest = Array.isArray(c.citingAuthorsRest) ? c.citingAuthorsRest.map((n) => ({ name: n })) : [];
+    const citingWork = { authors: first.concat(rest), type: c.type, publicationTypes: [] };
     const cls = classifyOne(paper, citingWork, matcher, ctx);
     // Matches found beyond the first 100 authors when the full list was read.
-    const beyond = (c.sharedBeyond || []).filter((s) => ctx.names.includes(s.cited));
+    const have = new Set(cls.sharedAuthors.map((s) => `${s.cited}||${s.citing}`));
+    const beyond = (Array.isArray(c.sharedBeyond) ? c.sharedBeyond : [])
+      .filter((s) => s && ctx.names.includes(s.cited) && !have.has(`${s.cited}||${s.citing}`));
     if (beyond.length) {
       cls.sharedAuthors = cls.sharedAuthors.concat(beyond);
       cls.classification = 'dependent';
@@ -549,25 +608,23 @@
     const matcher = new window.Names.NameMatcher(project.aliases || []);
     window.Resolver.linkDuplicates(project.papers);
     const paperById = {};
-    for (const p of (project.papers || [])) paperById[p.id] = p;
+    for (const p of (project.papers || [])) if (p) paperById[p.id] = p;
     const ctxById = new Map();
     const activeCitations = [];
-    for (const c of foldDuplicates(project.papers, citations)) {
+    for (const c of foldDuplicates(project.papers, (citations || []).filter((x) => x && typeof x === 'object'))) {
       const paper = paperById[c.citedPaperId];
       // Drop citations belonging to papers the user removed or excluded in Step 3,
       // and to a second profile entry of a paper that is already counted.
-      if (paper && !counted(paper)) continue;
-      if (paper) {
-        if (!ctxById.has(paper.id)) ctxById.set(paper.id, citedContext(paper, matcher));
-        reclassifyRecord(c, paper, matcher, ctxById.get(paper.id));
-      }
+      if (!paper || !counted(paper)) continue;
+      if (!ctxById.has(paper.id)) ctxById.set(paper.id, citedContext(paper, matcher));
+      reclassifyRecord(c, paper, matcher, ctxById.get(paper.id));
       if (impactIndex) impactIndex.apply(c);
       assignCategory(c);
       activeCitations.push(c);
     }
-    const skipped = (project.papers || []).filter((p) => counted(p) && !(p.authorsVerified && p.openalexId));
+    const skipped = (project.papers || []).filter((p) => counted(p) && !ready(p));
     const perPaper = rebuildPerPaper(project, activeCitations, donePaperIds ? new Set(donePaperIds) : null);
-    const analyzedPaperCount = (project.papers || []).filter((p) => counted(p) && p.authorsVerified && p.openalexId
+    const analyzedPaperCount = (project.papers || []).filter((p) => ready(p)
       && (!donePaperIds || donePaperIds.includes(p.id))).length;
     return {
       citations: activeCitations,
@@ -584,15 +641,16 @@
     const byId = {};
     // Scholar splits the citations of a paper over its entries; the kept entry shows their sum.
     const extra = {};
-    for (const p of (project.papers || [])) {
+    const papers = (project.papers || []).filter((p) => p && typeof p === 'object');
+    for (const p of papers) {
       if (p.include && p.duplicateOf && typeof p.scholarCitedBy === 'number') extra[p.duplicateOf] = (extra[p.duplicateOf] || 0) + p.scholarCitedBy;
     }
-    for (const p of (project.papers || [])) {
+    for (const p of papers) {
       if (!counted(p)) continue;
       byId[p.id] = { paperId: p.id, title: p.canonicalTitle || p.title, year: p.year,
         total: 0, independent: 0, dependent: 0, unverified: 0,
         scholarCitedBy: extra[p.id] ? (p.scholarCitedBy || 0) + extra[p.id] : p.scholarCitedBy,
-        _analyzed: !!(p.authorsVerified && p.openalexId) && (!done || done.has(p.id)) };
+        _analyzed: ready(p) && (!done || done.has(p.id)) };
     }
     for (const c of citations) {
       const row = byId[c.citedPaperId];
@@ -607,5 +665,5 @@
       .map(({ _analyzed, ...rest }) => rest);
   }
 
-  window.Independence = { analyze, computeSummary, reclassify, foldDuplicates, ifBucket, assignCategory, classifyOne, mergeCiting, citedContext };
+  window.Independence = { analyze, computeSummary, reclassify, foldDuplicates, ifBucket, assignCategory, classifyOne, mergeCiting, citedContext, sameCitingWork };
 })();

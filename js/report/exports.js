@@ -214,10 +214,21 @@
     addSheet('Coauthors', [['Coauthor', 'Other spellings', 'Affiliation', 'Other affiliations', 'Country', 'Shared papers', 'First year', 'Last year', 'OpenAlex author', 'ORCID']]
       .concat(profile.coauthors.map((c) => [c.name, c.variants.filter((v) => v !== c.name).join(' | '), c.affiliation || '', c.institutions.slice(1).join(' | '), c.country || '',
         c.papers, c.firstYear || '', c.lastYear || '', c.openalexId ? `https://openalex.org/${c.openalexId}` : '', c.orcid || ''])));
-    addSheet('Research areas', [['Level', 'Area', 'Papers']]
-      .concat(profile.areas.fields.map((r) => ['Field', r.name, r.count]))
-      .concat(profile.areas.subfields.map((r) => ['Subfield', r.name, r.count]))
-      .concat(profile.areas.topics.map((r) => ['Topic', r.name, r.count])));
+    const areaRow = (level) => (r) => [level, r.name, r.count, r.citations, r.independent, r.perPaper];
+    addSheet('Research areas', [['Level', 'Area', 'Papers', 'Citations found', 'Independent citations', 'Citations per paper']]
+      .concat(profile.areas.fields.map(areaRow('Field')))
+      .concat(profile.areas.subfields.map(areaRow('Subfield')))
+      .concat(profile.areas.topics.map(areaRow('Topic'))));
+    addSheet('Keywords', [['Keyword', 'Papers', 'Citations found', 'Independent citations', 'Citations per paper']]
+      .concat(profile.keywords.rows.map((r) => [r.name, r.count, r.citations, r.independent, r.perPaper])));
+    // How the most cited papers connect: one row per pair and kind of link.
+    const linkRows = [['Paper', 'Year', 'Linked paper', 'Year', 'Kind of link', 'Count']];
+    for (const [mode, label] of [['cocited', 'Cited together by this many papers'], ['direct', 'The first paper cites the second'], ['coupled', 'Shared references']]) {
+      const g = window.Profile.paperGraph(project, mode);
+      if (g.mode !== mode) continue;
+      for (const l of g.links) linkRows.push([g.nodes[l.source].title, g.nodes[l.source].year || '', g.nodes[l.target].title, g.nodes[l.target].year || '', label, l.weight]);
+    }
+    addSheet('Paper links', linkRows);
 
     const logRows = [['Timestamp', 'Action', 'Detail']];
     (project.manualLog || []).forEach((l) => logRows.push([l.at, l.action, l.detail]));

@@ -5,7 +5,19 @@
 (function () {
   const { $, $$, toast, setStep, markStepDone, status } = window.UI;
   const Store = window.Store;
-  const { uid, AppConfig, nowIso, fmtInt, debounce, counted } = window.Util;
+  const { uid, AppConfig, nowIso, fmtInt, debounce, counted, ready } = window.Util;
+
+  // Settings live in localStorage, which a browser can refuse (private mode, blocked storage).
+  const setting = (k) => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  const saveSetting = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* the setting lasts for this visit */ } };
+
+  // A new paper list (import, reset, loaded project) makes a running lookup or analysis
+  // out of date: its result is dropped when `epoch` changed while it ran.
+  let epoch = 0;
+  // Edits of the paper list or the aliases after an analysis: the results are counted
+  // again from the stored records when step 7 opens.
+  let resultsStale = false;
+  const touched = () => { if (Store.get().analysis) resultsStale = true; };
 
   /* ---------- anonymous usage events (GoatCounter) ---------- */
   // Counts milestones only — no personal data, no cookies. Fails silently if
@@ -79,7 +91,7 @@
     };
     input.addEventListener('change', () => {
       AppConfig.openAlexApiKey = input.value.trim();
-      localStorage.setItem('icr_openalex_key', AppConfig.openAlexApiKey);
+      saveSetting('icr_openalex_key', AppConfig.openAlexApiKey);
       Object.assign(window.Util.oaBudget, { remaining: null, limit: null, spent: false });
       window.__budgetUpdate();
       if (!AppConfig.openAlexApiKey) { toast('Key removed.'); window.UI.renderPreflight(); }
@@ -94,8 +106,8 @@
     const p = Store.get();
     // OpenAlex/Crossref polite pool: a fixed contact address is baked in so
     // users don't need to configure anything.
-    AppConfig.mailto = localStorage.getItem('icr_mailto') || 'imd.habiburrahman@gmail.com';
-    AppConfig.openAlexApiKey = localStorage.getItem('icr_openalex_key') || '';
+    AppConfig.mailto = setting('icr_mailto') || 'imd.habiburrahman@gmail.com';
+    AppConfig.openAlexApiKey = setting('icr_openalex_key');
 
     wireTopBar();
     wireKey();
@@ -116,16 +128,31 @@
     if (p.analysis) {
       // A result saved before several profile entries of one paper were joined counts
       // their citations more than once; the extra records are removed here.
-      window.Resolver.linkDuplicates(p.papers);
-      const byId = new Map(p.papers.map((x) => [x.id, x]));
-      if ((p.analysis.citations || []).some((c) => (byId.get(c.citedPaperId) || {}).duplicateOf)) reclassifyNow(true);
+      repairAnalysis();
       markStepDone(6); refreshResults();
     }
     // A saved analysis opens on its results, so a long run is found again at once.
     setStep(p.analysis ? 7 : 1);
+    showSampleNote();
+    // "?sample" in the address opens the sample report, when no project of the visitor is in the way.
+    if (/[?&]sample\b/.test(location.search) && !p.papers.length) openSample();
     // Write pending changes when the tab is hidden or closed.
     document.addEventListener('visibilitychange', () => { if (document.hidden) Store.flush(); });
     window.addEventListener('pagehide', () => Store.flush());
+  }
+
+  /**
+   * A saved result is counted again from its records when it needs it: a result saved
+   * before several profile entries of one paper were joined, one that holds citations
+   * of a paper that is no longer counted, or a file without its summary.
+   */
+  function repairAnalysis() {
+    const p = Store.get();
+    if (!p.analysis) return;
+    window.Resolver.linkDuplicates(p.papers);
+    const byId = new Map(p.papers.map((x) => [x.id, x]));
+    const stray = (p.analysis.citations || []).some((c) => !counted(byId.get(c.citedPaperId)));
+    if (stray || !p.analysis.summary) reclassifyNow(true);
   }
 
   function refreshAll() {
@@ -142,15 +169,17 @@
       const f = e.target.files[0]; if (!f) return;
       try {
         await Store.loadFromFile(f);
-        refreshAll();
+        openLoaded();
+        showSampleNote();
         toast('Project loaded. Re-upload journal metrics if needed.');
-        if (Store.get().analysis) { markStepDone(6); refreshResults(); setStep(7); } else setStep(3);
       } catch (err) { toast('Could not load: ' + err.message); }
       e.target.value = '';
     });
     $('#resetBtn').addEventListener('click', () => {
       if (!confirm('Reset and discard the current project?')) return;
+      epoch++; resultsStale = false;
       Store.reset();
+      showSampleNote();
       for (let i = 1; i <= 7; i++) markStepDone(i, false);
       ['#dashboard', '#resultTable', '#authorMatches'].forEach((s) => { const el = $(s); if (el) el.innerHTML = ''; });
       status('#importStatus', '');
@@ -163,6 +192,19 @@
       setStep(1);
       toast('Reset.');
     });
+  }
+
+  /** Show a project that was just loaded: the results when it has an analysis, the paper list otherwise. */
+  function openLoaded() {
+    epoch++; resultsStale = false;
+    const p = Store.get();
+    for (let i = 1; i <= 7; i++) markStepDone(i, false);
+    if (p.papers.length) markStepDone(1);
+    if (p.meta.authorConfirmedName) markStepDone(2);
+    if (p.papers.some(ready)) markStepDone(3);
+    refreshAll();
+    if (p.analysis) { repairAnalysis(); markStepDone(6); refreshResults(); setStep(7); }
+    else { ['#dashboard', '#resultTable'].forEach((s) => { const el = $(s); if (el) el.innerHTML = ''; }); setStep(p.papers.length ? 3 : 1); }
   }
 
   /* ---------- like & comment bar ---------- */
@@ -232,20 +274,27 @@
     // Refresh the panel we're entering so it reflects the latest state.
     if (String(n) === '2') window.UI.renderVariants();
     else if (String(n) === '3') window.UI.renderPapers();
-    else if (String(n) === '4') { window.UI.renderCoauthors(); loadTopics(); }
+    else if (String(n) === '4') { window.UI.renderCoauthors(); loadExtras(); }
     else if (String(n) === '5') window.UI.renderJournalIFPreview();
     else if (String(n) === '6') window.UI.renderPreflight();
+    else if (String(n) === '7' && resultsStale && Store.get().analysis) { reclassifyNow(true); refreshResults(); }
   }
-  /** Step 4 shows research areas: papers matched before topics were kept get theirs now (free lookups). */
-  let topicsLoading = false;
-  async function loadTopics() {
+  /**
+   * Step 4 shows research areas, keywords and paper links: the papers that have none
+   * yet get theirs now (free lookups). The step is drawn again while they arrive.
+   */
+  let extrasLoading = false;
+  async function loadExtras() {
     const p = Store.get();
-    if (topicsLoading || !p.papers.some((x) => x.include && x.openalexId && x.topic === undefined)) return;
-    topicsLoading = true;
+    if (extrasLoading || !window.Profile.missingExtras(p).length) return;
+    extrasLoading = true;
+    const mine = epoch;
     try {
-      const filled = await window.Profile.fillTopics(p);
-      if (filled) { Store.autosave(); window.UI.renderProfile(); }
-    } finally { topicsLoading = false; }
+      const filled = await window.Profile.fillExtras(p, (done, total) => {
+        if (mine === epoch && (done % 20 === 0 || done === total)) window.UI.renderProfile();
+      });
+      if (filled && mine === epoch) { Store.autosave(); window.UI.renderProfile(); }
+    } finally { extrasLoading = false; }
   }
 
   function wireStepNav() {
@@ -267,6 +316,8 @@
       const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
       if (window.Scholar.isProfileUrl(text)) { e.preventDefault(); e.target.value = text.trim(); importFromLink(text); }
     });
+
+    if ($('#sampleBtn')) $('#sampleBtn').addEventListener('click', openSample);
 
     // Copy and paste: the clipboard carries the profile page's HTML, so this
     // route works even when Google refuses automated requests.
@@ -297,12 +348,47 @@
     }
   }
 
+  /** The sample report: a made-up profile with its analysis, read from one file of this site. Nothing else is fetched. */
+  async function openSample() {
+    const p = Store.get();
+    if (p.papers.length && !p.meta.sample && !confirm('The sample report replaces the current project. Save it first with “Save project” if you want to keep it. Open the sample?')) return;
+    status('#importStatus', 'Opening the sample report');
+    try {
+      const res = await fetch(`assets/sample-project.json?v=${AppConfig.version}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      Store.loadProject(await res.json());
+      status('#importStatus', '');
+      openLoaded();
+      showSampleNote();
+      track('sample-opened');
+    } catch (err) { status('#importStatus', `The sample report could not be read (${err.message}).`, 'err'); }
+  }
+  function showSampleNote() {
+    const el = $('#sampleNote');
+    if (el) el.hidden = !Store.get().meta.sample;
+  }
+
+  /** An ORCID iD or an OpenAlex author link in the link box: the works come from OpenAlex. */
+  const pubs = (n) => `${fmtInt(n)} publication${n === 1 ? '' : 's'}`;
+
+  async function importFromAuthorId(text) {
+    const btn = $('#fetchProfileBtn'); btn.disabled = true;
+    status('#importStatus', 'Looking up the author on OpenAlex');
+    try {
+      const a = await window.OpenAlex.getAuthor(text);
+      if (!a) throw new Error('OpenAlex has no author with that ORCID iD or author ID.');
+      await importAuthorWorks(a.openalexId, a.name, 'OpenAlex');
+    } catch (err) { status('#importStatus', err.message, 'err'); }
+    finally { btn.disabled = false; }
+  }
+
   /** Import from a Scholar profile link. */
   async function importFromLink(url) {
     url = String(url || '').trim();
     if (!url) return toast('Paste the link of a Google Scholar profile first.');
+    if (/orcid\.org\/\d{4}-|^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$|openalex\.org\/(authors\/)?A\d+/i.test(url)) return importFromAuthorId(url);
     if (!window.Scholar.extractUserId(url)) {
-      return status('#importStatus', 'That link has no "user=" part. Open the Scholar profile and copy the address of that page.', 'err');
+      return status('#importStatus', 'That link has no "user=" part. Open the Scholar profile and copy the address of that page, or paste an ORCID iD.', 'err');
     }
     const btn = $('#fetchProfileBtn'); btn.disabled = true;
     $('#openProfileLink').href = url;
@@ -311,8 +397,8 @@
       const n = parsed.papers.length;
       status('#importStatus', parsed.partial
         ? `Read the first ${fmtInt(n)} publications, then Google stopped answering. For the full list, use copy and paste below.`
-        : `Imported ${fmtInt(n)} publications from the profile link.`, parsed.partial ? 'err' : 'ok');
-      toast(`${fmtInt(n)} publications imported.`);
+        : `Imported ${pubs(n)} from the profile link.`, parsed.partial ? 'err' : 'ok');
+      toast(`${pubs(n)} imported.`);
       track('profile-imported');
       await ingestParsed(parsed);
     } catch (err) {
@@ -332,8 +418,8 @@
           '“Show more” until all papers are visible, then select all (Cmd/Ctrl+A), copy (Cmd/Ctrl+C), and paste here again.');
       }
       $('#pasteBox').innerHTML = '';
-      status('#importStatus', `Imported ${fmtInt(parsed.papers.length)} publications from the pasted profile.`, 'ok');
-      toast(`${fmtInt(parsed.papers.length)} publications imported.`);
+      status('#importStatus', `Imported ${pubs(parsed.papers.length)} from the pasted profile.`, 'ok');
+      toast(`${pubs(parsed.papers.length)} imported.`);
       track('profile-imported');
       await ingestParsed(parsed);
     } catch (err) { status('#importStatus', err.message, 'err'); }
@@ -385,11 +471,20 @@
         : await window.OpenAlex.getAuthorWorks(authorId, (n, total) =>
             status('#importStatus', `Importing publications from OpenAlex: ${fmtInt(n)}${total ? ' of ' + fmtInt(total) : ''}`));
       if (!works.length) throw new Error('No works found on that profile.');
-      const p = Store.get();
-      // Additive merge: skip works already imported (by OpenAlex id or DOI).
-      const seen = new Set(p.papers.flatMap((x) => [x.openalexId, x.doi].filter(Boolean)));
+      let p = Store.get();
+      // A real profile is never added to the made-up papers of the sample report.
+      if (p.meta.sample) { Store.reset(); p = Store.get(); showSampleNote(); }
+      // Additive merge: skip works already imported (by OpenAlex id or DOI), also as a version of a paper.
+      const seen = new Set(p.papers.flatMap((x) => [x.openalexId, x.doi]
+        .concat((x.versions || []).map((v) => v && v.openalexId)).filter(Boolean)));
       const fresh = works.filter((w) => w && w.title
         && !(w.openalexId && seen.has(w.openalexId)) && !(w.doi && seen.has(w.doi)));
+      if (!fresh.length && p.papers.length) {
+        // The same profile again: the list and a finished analysis stay as they are.
+        status('#importStatus', `All ${pubs(works.length)} of “${authorName}” are already in the list.`, 'ok');
+        return;
+      }
+      epoch++; resultsStale = false;
       // A preprint and its published version are one paper with two OpenAlex records.
       const newPapers = window.Resolver.groupVersions(fresh).map(({ main: w, versions }) => ({
         id: uid('paper'), versions: source === 'OpenAlex' ? versions : [],
@@ -419,14 +514,14 @@
       markStepDone(1);
       refreshAll();
       if (source === 'Semantic Scholar') {
-        status('#importStatus', `Imported ${fmtInt(newPapers.length)} publications for “${authorName}” from Semantic Scholar. ` +
+        status('#importStatus', `Imported ${pubs(newPapers.length)} for “${authorName}” from Semantic Scholar. ` +
           'The next step links them to OpenAlex, which the citation analysis needs.', 'ok');
         setStep(3);
         await autoResolve(); // DOI → OpenAlex linking; retries handle throttling
       } else {
         markStepDone(3);
-        status('#importStatus', `Imported ${fmtInt(newPapers.length)} publications for “${authorName}” with their author lists. Review them in step 3.`, 'ok');
-        toast(`${fmtInt(newPapers.length)} publications imported.`);
+        status('#importStatus', `Imported ${pubs(newPapers.length)} for “${authorName}” with their author lists. Review them in step 3.`, 'ok');
+        toast(`${pubs(newPapers.length)} imported.`);
         setStep(3);
       }
     } catch (err) { status('#importStatus', err.message, 'err'); }
@@ -434,6 +529,8 @@
 
   async function ingestParsed(parsed) {
     const p = Store.get();
+    epoch++; resultsStale = false;
+    delete p.meta.sample; showSampleNote();
     const switchingAuthor = parsed.profileName && p.meta.authorConfirmedName
       && parsed.profileName.toLowerCase() !== p.meta.authorConfirmedName.toLowerCase();
     if (parsed.profileName) p.meta.authorConfirmedName = parsed.profileName;
@@ -481,6 +578,7 @@
 
   async function autoResolve() {
     const p = Store.get();
+    const mine = epoch;
     const targets = p.papers.filter((x) => x.include && x.resolveStatus !== 'resolved');
     if (!targets.length) { markStepDone(3); return; }
     const wrap = $('#resolveBarWrap'); if (wrap) wrap.style.display = 'block';
@@ -496,8 +594,9 @@
     };
     setProg(`Finding author lists (0 of ${fmtInt(targets.length)})`);
     await resolveWithRetry(targets, drive, setProg);
+    if (mine !== epoch) return;   // another profile was imported meanwhile
     const twice = window.Resolver.linkDuplicates(p.papers);
-    const ok = p.papers.filter((x) => counted(x) && x.authorsVerified && x.openalexId).length;
+    const ok = p.papers.filter(ready).length;
     Store.log('resolve', `Auto-resolved ${targets.length} papers (${ok} with verified authors + OpenAlex id)`);
     Store.autosave();
     window.UI.renderPapers();
@@ -505,7 +604,9 @@
     window.UI.renderPreflight();
     markStepDone(3);
     const all = p.papers.filter(counted).length;
+    const tentative = p.papers.filter((x) => counted(x) && x.resolveStatus === 'ambiguous').length;
     setProg(`${fmtInt(ok)} of ${fmtInt(all)} papers have a verified author list.` +
+      (tentative ? ` ${fmtInt(tentative)} have a tentative match that waits for your check.` : '') +
       (twice ? ` ${fmtInt(twice)} more profile entries are second entries of these papers and are counted with them.` : '') +
       (ok < all ? ' The others are marked in the list below.' : ''));
     toast(`${fmtInt(ok)} papers resolved. Review them, then continue to coauthors.`);
@@ -584,7 +685,7 @@
       Store.log('resolve', `Resolved ${targets.length} papers against OpenAlex/Crossref`);
       Store.autosave();
       window.UI.renderPapers(); window.UI.renderCoauthors();
-      const ok = p.papers.filter((x) => counted(x) && x.authorsVerified && x.openalexId).length;
+      const ok = p.papers.filter(ready).length;
       say(`${fmtInt(ok)} papers resolved.`);
       $('#resolveBtn').disabled = false;
       markStepDone(3);
@@ -604,9 +705,12 @@
         const y = prompt('Publication year (optional):') || '';
         year = y.trim() ? parseInt(y, 10) : null;
       }
+      if (doi.trim() && !window.Util.isValidDoi(doi)) return toast('That does not look like a DOI (expected 10.xxxx/...).');
       toast('Looking up the added paper');
       const paper = await window.Resolver.resolveManual({ doi: doi.trim(), title, year });
+      if (!paper.title && !paper.canonicalTitle) return toast('No paper was found for that DOI in OpenAlex or Crossref.', 6000);
       Store.get().papers.push(paper);
+      touched();
       Store.log('add-paper', `Manually added: ${paper.canonicalTitle || paper.title || doi}`);
       Store.autosave(); window.UI.renderPapers();
       toast(paper.authorsVerified ? 'Added and resolved.' : 'Added, but the author list could not be verified. Please review it.');
@@ -620,16 +724,20 @@
       const p = Store.get();
       const paper = p.papers.find((x) => x.id === id);
       const action = t.dataset.action;
+      if (!paper) return;   // the list changed since this card was drawn
+      touched();
       if (action === 'remove-paper') {
         if (!confirm('Remove this paper from your list?')) return;
         p.papers = p.papers.filter((x) => x.id !== id);
         Store.log('remove-paper', `Removed: ${paper && (paper.canonicalTitle || paper.title)}`);
         Store.autosave(); window.UI.renderPapers(); window.UI.renderCoauthors();
       } else if (action === 'choose-cand') {
-        window.Resolver.chooseCandidate(paper, paper.candidates[+t.dataset.ci]);
+        const cand = (paper.candidates || [])[+t.dataset.ci];
+        if (!cand) return;
+        window.Resolver.chooseCandidate(paper, cand);
         paper.candidates = [];
         Store.log('choose-candidate', `Set match for: ${paper.canonicalTitle || paper.title}`);
-        Store.autosave(); window.UI.renderPapers(); window.UI.renderCoauthors();
+        Store.autosave(); window.UI.renderPapers(); window.UI.renderCoauthors(); window.UI.renderPreflight();
       } else if (action === 'set-doi') {
         const val = prompt('Enter the paper DOI (e.g. 10.1038/... or https://doi.org/...):', paper.doi || '');
         if (val === null) return;
@@ -667,7 +775,9 @@
     $('#paperList').addEventListener('change', (e) => {
       const t = e.target.closest('[data-action="toggle-include"]'); if (!t) return;
       const paper = Store.get().papers.find((x) => x.id === t.dataset.id);
+      if (!paper) return;
       paper.include = t.checked;
+      touched();
       Store.autosave();
       e.target.closest('.paper').classList.toggle('excluded', !t.checked);
       window.UI.renderCoauthors();
@@ -685,6 +795,7 @@
         const exists = (p.aliases || []).some((g) => g.names.some((n) => c.variants.includes(n)));
         if (!exists) p.aliases.push({ id: uid('alias'), label: c.rep, names: [...c.variants] });
       });
+      touched();
       Store.log('auto-alias', `Auto-created ${clusters.length} alias suggestion(s)`);
       Store.autosave(); window.UI.renderCoauthors();
       toast(`Suggested ${clusters.length} merge group(s). Review them.`);
@@ -696,6 +807,7 @@
       const p = Store.get();
       const gid = t.dataset.id;
       const g = p.aliases.find((x) => x.id === gid);
+      touched();
       if (t.dataset.action === 'del-alias') { p.aliases = p.aliases.filter((x) => x.id !== gid); }
       else if (t.dataset.action === 'del-alias-name' && g) { g.names.splice(+t.dataset.i, 1); }
       else if (t.dataset.action === 'add-alias-name' && g) {
@@ -754,6 +866,52 @@
         toast('Author lists fetched. Coauthors are listed below.');
       }
     });
+    // Step 4: how the areas and keywords are ranked, the kind of paper link, the paper that is picked.
+    const step4 = $('.panel[data-panel="4"]');
+    step4.addEventListener('click', (e) => {
+      const m = e.target.closest('[data-metric]');
+      if (m && !m.disabled) { window.UI.renderProfile({ metric: m.dataset.metric }); return; }
+      const mode = e.target.closest('[data-paper-mode]');
+      if (mode && !mode.disabled) { window.UI.renderProfile({ paperMode: mode.dataset.paperMode, paperNode: null }); return; }
+      const back = e.target.closest('[data-paper-node]');
+      if (back) { window.UI.renderProfile({ paperNode: null }); return; }
+      const node = e.target.closest('.paper-graph .node');
+      if (node) { window.UI.renderProfile({ paperNode: node.dataset.id }); return; }
+      const save = e.target.closest('[data-save]');
+      if (save) {
+        const name = Store.get().meta.authorConfirmedName;
+        const what = { profileGraph: 'Coauthor network', keywordGraph: 'Research keywords', paperGraph: 'Paper links' }[save.dataset.save];
+        window.UI.saveGraphImage($('#' + save.dataset.save), save.dataset.name,
+          `${what}${name ? ' of ' + name : ''} · Independent Citation Report · ${nowIso().slice(0, 10)}`);
+        track('save-image');
+      }
+    });
+    step4.addEventListener('keydown', (e) => {
+      const node = e.key === 'Enter' && e.target.closest && e.target.closest('.paper-graph .node');
+      if (node) window.UI.renderProfile({ paperNode: node.dataset.id });
+    });
+    // Pointing at a paper shows its links and dims the rest.
+    const lit = (e, on) => {
+      const node = e.target.closest && e.target.closest('.paper-graph .node');
+      const svg = node && node.closest('svg');
+      if (!svg) return;
+      svg.classList.toggle('focus', on);
+      const i = node.dataset.node;
+      $$('.near', svg).forEach((x) => x.classList.remove('near'));
+      if (!on) return;
+      node.classList.add('near');
+      const label = svg.querySelector(`text[data-label="${i}"]`); if (label) label.classList.add('near');
+      $$('line', svg).forEach((l) => {
+        if (l.dataset.a !== i && l.dataset.b !== i) return;
+        l.classList.add('near');
+        const other = l.dataset.a === i ? l.dataset.b : l.dataset.a;
+        const n = svg.querySelector(`.node[data-node="${other}"]`); if (n) n.classList.add('near');
+        const t = svg.querySelector(`text[data-label="${other}"]`); if (t) t.classList.add('near');
+      });
+    };
+    step4.addEventListener('mouseover', (e) => lit(e, true));
+    step4.addEventListener('mouseout', (e) => lit(e, false));
+
     // Coauthor table: search and pages.
     $('#coauthorTableSearch').addEventListener('input', debounce((e) => window.UI.renderProfile({ q: e.target.value, page: 0 }), 200));
     $('#coauthorTable').addEventListener('click', (e) => {
@@ -775,12 +933,13 @@
       e.preventDefault(); g.classList.remove('drop-target');
       const name = e.dataTransfer.getData('text/plain'); if (!name) return;
       const group = Store.get().aliases.find((x) => x.id === g.dataset.id);
-      if (group && !group.names.includes(name)) { group.names.push(name); Store.autosave(); window.UI.renderCoauthors(); }
+      if (group && !group.names.includes(name)) { group.names.push(name); touched(); Store.autosave(); window.UI.renderCoauthors(); }
     });
   }
 
   function addAliasGroup(names) {
     Store.get().aliases.push({ id: uid('alias'), label: names[0] || 'New group', names: names.slice() });
+    touched();
     Store.autosave(); window.UI.renderCoauthors();
   }
 
@@ -811,7 +970,7 @@
       const b = e.target.closest('[data-action="retry-unresolved"]'); if (!b) return;
       b.disabled = true;
       const prog = $('#preflightRetry');
-      const targets = Store.get().papers.filter((x) => x.include && !(x.authorsVerified && x.openalexId));
+      const targets = Store.get().papers.filter((x) => x.include && !(x.authorsVerified && x.openalexId) && x.resolveStatus !== 'ambiguous');
       await window.Resolver.resolveAll(targets, (done, total) => { if (prog) prog.textContent = ` ${fmtInt(done)} of ${fmtInt(total)}`; },
         resolveOpts(() => {}));
       Store.autosave();
@@ -822,8 +981,8 @@
   async function runAnalysis() {
     const p = Store.get();
     window.Resolver.linkDuplicates(p.papers);
-    const ready = p.papers.filter((x) => counted(x) && x.authorsVerified && x.openalexId);
-    if (!ready.length) return toast('No resolved papers with an OpenAlex id to analyze. Resolve papers in step 3 first.');
+    if (!p.papers.some(ready)) return toast('No paper is matched in OpenAlex yet. Match the papers in step 3 first.');
+    const mine = epoch;
     const box = $('#runProgress'); box.hidden = false;
     $('#runBtn').disabled = true;
     const useS2 = $('#useS2').checked;
@@ -833,7 +992,7 @@
     let paperLabel = '';
     try {
       const result = await window.Independence.analyze(p, {
-        useS2, autoImpact, impactIndex: Store.getImpactIndex(), prior: p.analysis,
+        useS2, autoImpact, impactIndex: Store.getImpactIndex(), prior: p.analysis, cancelled: () => mine !== epoch,
         onProgress: (phase, done, total, label) => {
           if (phase === 'paper') {
             paperLabel = `Paper ${fmtInt(done + 1)} of ${fmtInt(total)}`;
@@ -846,7 +1005,13 @@
           else if (phase === 'impact') setBar(100, `Fetching journal metrics (${fmtInt(done)} of ${fmtInt(total)} journals)`);
         },
       });
+      if (mine !== epoch) {
+        // Another profile was imported or the project was reset while this ran.
+        box.hidden = true;
+        return;
+      }
       result.usedS2 = useS2;
+      resultsStale = false;
       // If auto-IF built a proxy index, keep it so exports/reclassify reuse it.
       if (!Store.getImpactIndex() && result.impactIndexUsed) {
         Store.setImpactIndex(result.impactIndexUsed, result.impactIndexUsed.source);
@@ -872,6 +1037,7 @@
       window.UI.renderPreflight();
       setStep(7);
     } catch (err) {
+      if (mine !== epoch) { box.hidden = true; return; }
       $('#runLabel').textContent = err.message;
       toast(err.message, 7000);
     } finally { $('#runBtn').disabled = false; }
@@ -898,6 +1064,7 @@
     if (Store.getImpactIndex()) p.analysis.impactSource = Store.getImpactIndex().source;
     Store.log('reclassify', quiet ? 'Joined several profile entries of one paper (no refetch)' : 'Reclassified citations after edits (no refetch)');
     Store.markCitationsDirty();
+    resultsStale = false;
     if (quiet) return;
     refreshResults();
     toast('Reclassified with current aliases / author lists.');
@@ -914,20 +1081,20 @@
     $('#reclassifyBtn').addEventListener('click', () => reclassifyNow(false));
     // Semantic Scholar key + institutional proxy (persisted in localStorage).
     const s2 = $('#s2KeyInput'); if (s2) {
-      s2.value = localStorage.getItem('icr_s2_key') || '';
+      s2.value = setting('icr_s2_key');
       AppConfig.s2ApiKey = s2.value;
       s2.addEventListener('change', (e) => {
         AppConfig.s2ApiKey = e.target.value.trim();
-        localStorage.setItem('icr_s2_key', AppConfig.s2ApiKey);
+        saveSetting('icr_s2_key', AppConfig.s2ApiKey);
         toast(AppConfig.s2ApiKey ? 'Semantic Scholar key saved.' : 'Key cleared.');
       });
     }
     const px = $('#proxyPrefixInput'); if (px) {
-      px.value = localStorage.getItem('icr_inst_proxy') || '';
+      px.value = setting('icr_inst_proxy');
       AppConfig.institutionalProxy = px.value;
       px.addEventListener('change', (e) => {
         AppConfig.institutionalProxy = e.target.value.trim();
-        localStorage.setItem('icr_inst_proxy', AppConfig.institutionalProxy);
+        saveSetting('icr_inst_proxy', AppConfig.institutionalProxy);
         toast('Institutional proxy saved. Full-text links will use it.');
         refreshResults();
       });

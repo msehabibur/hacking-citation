@@ -285,3 +285,28 @@ table.data tr:hover td { background: #fafcfd; }
   .logo-img { width: 36px; height: 36px; }
   .card { padding: 12px 14px; margin: 10px 0; }
 }
+
+/* Step 4: ranking pills, keyword map, paper graph */
+.rankby { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 14px 0 6px; font-size: 15px; }
+.pills { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.pill { border: 1px solid var(--line); background: #fff; color: var(--ink); font: inherit; font-size: 15px; padding: 5px 14px; border-radius: 999px; cursor: pointer; }
+.pill:hover:not(:disabled) { border-color: var(--brand); }
+.pill.on { background: var(--brand); border-color: var(--brand); color: #fff; }
+.pill:disabled { color: var(--muted); cursor: not-allowed; opacity: .6; }
+.wide-split { grid-template-columns: 3fr 2fr; margin: 6px 0 18px; align-items: start; }
+.graph-legend .ramp { display: inline-flex; align-items: center; gap: 3px; }
+.graph-legend .ramp i { border-radius: 3px; margin: 0; width: 16px; }
+.graph-legend .ramp i:first-of-type { margin-left: 6px; }
+.graph-legend .ramp i:last-of-type { margin-right: 6px; }
+.save-image { margin-left: auto; padding: 3px 12px; font-size: 14px; }
+.paper-graph .node { cursor: pointer; outline: none; }
+.paper-graph .node.picked circle, .paper-graph .node:focus circle { stroke: var(--ink); stroke-width: 2.5; }
+.paper-graph.focus .node:not(.near) circle { opacity: .25; }
+.paper-graph.focus line:not(.near) { stroke-opacity: .08; }
+.paper-graph.focus line.near { stroke: var(--ink); stroke-opacity: .7; }
+.paper-graph.focus text:not(.near) { opacity: .25; }
+.link-list { margin: 8px 0 12px; padding-left: 22px; display: flex; flex-direction: column; gap: 10px; font-size: 15px; }
+.link-list li { line-height: 1.3; }
+@media (max-width: 900px) { .wide-split { grid-template-columns: 1fr; } }
+.sample-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 0 14px; }
+.sample-note { margin-bottom: 14px; }

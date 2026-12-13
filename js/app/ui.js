@@ -105,10 +105,12 @@
       : authorList.join(', ');
     const cand = (pp.resolveStatus === 'ambiguous' || pp.resolveStatus === 'unresolved') && pp.candidates && pp.candidates.length
       ? `<div class="candidates">
-           <div class="muted">Pick the correct match:</div>
+           <div class="muted">${pp.resolveStatus === 'ambiguous'
+             ? 'This match is tentative, and the paper is left out of the analysis until you confirm it. Click Use on the right paper:'
+             : 'Pick the correct match:'}</div>
            ${pp.candidates.map((c, ci) => `
              <div class="candidate">
-               <span>${escapeHtml(c.title)} <span class="muted">(${c.year || 'no year'}, ${escapeHtml(c.venue || 'no venue')}; match ${Math.round(c.score * 100)}%)</span></span>
+               <span>${esc(c.title)} <span class="muted">(${c.year || 'no year'}, ${esc(c.venue || 'no venue')}; match ${Math.round((c.score || 0) * 100)}%)</span></span>
                <button class="btn ghost" data-action="choose-cand" data-id="${pp.id}" data-ci="${ci}">Use</button>
              </div>`).join('')}
          </div>` : '';
@@ -125,7 +127,7 @@
               ${pp.doi ? `· <a href="https://doi.org/${escapeHtml(pp.doi)}" target="_blank" rel="noopener">${escapeHtml(pp.doi)}</a>` : ''}
               ${pp.scholarCitedBy != null ? `· cited by ${fmtInt(pp.scholarCitedBy)}` : ''}
             </span>
-            <span class="pauthors">${authors ? `<strong>Verified authors (${escapeHtml(pp.authorsSource || 'source unknown')}):</strong> ${esc(authors)}`
+            <span class="pauthors">${authors ? `<strong>${pp.resolveStatus === 'ambiguous' ? 'Authors of the tentative match' : 'Verified authors'} (${escapeHtml(pp.authorsSource || 'source unknown')}):</strong> ${esc(authors)}`
               : `<em class="muted">${pp.resolveError ? esc(pp.resolveError)
                 : pp.searchSkipped ? 'No match in Crossref or in the author’s OpenAlex works. Click Find to search OpenAlex by title, or enter the DOI.'
                 : 'No verified author list yet. Click “Resolve all author lists”.'}</em>`}</span>
@@ -195,7 +197,171 @@
   const COAUTHOR_ROWS = 25;
   const GRAPH_W = 640, GRAPH_H = 440;
   const COUNTRY_COLORS = ['#0891B2', '#15803D', '#7C3AED', '#D97706', '#475569'];
-  const profileView = { q: '', page: 0 };
+  const profileView = { q: '', page: 0, metric: 'count', paperMode: 'cocited', paperNode: null };
+  const MAP_W = 760, MAP_H = 470;
+  const METRICS = [['count', 'Papers'], ['citations', 'Citations'], ['independent', 'Independent citations'], ['perPaper', 'Citations per paper']];
+  const PAPER_MODES = [['cocited', 'Cited together'], ['direct', 'Cite each other'], ['coupled', 'Shared references']];
+  const FIELD_COLORS = ['#0891B2', '#15803D', '#7C3AED', '#D97706', '#DB2777'];
+  const plural = (n, word) => `${fmtInt(n)} ${word}${n === 1 ? '' : 's'}`;
+  const textWidth = (s) => String(s).length * 6.3;   // 15px Arial Narrow, on average
+  const short = (s, n) => { const t = cleanText(String(s || '')); return t.length > n ? t.slice(0, n - 1).trimEnd() + '\u2026' : t; };
+
+  /** A row of pill buttons; the chosen one is marked, one without data is disabled. */
+  function pillsHtml(items, chosen, attr, off = {}) {
+    return items.map(([key, label]) => `<button class="pill${key === chosen ? ' on' : ''}" data-${attr}="${key}"` +
+      `${off[key] ? ` disabled title="${escapeHtml(off[key])}"` : ''}>${escapeHtml(label)}</button>`).join('');
+  }
+
+  /** A colour between pale and dark cyan for a value between 0 and 1. */
+  function shade(t) {
+    const a = [213, 240, 246], b = [11, 95, 116];
+    const x = Math.max(0, Math.min(1, t));
+    return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * x)).join(',')})`;
+  }
+
+  const saveButton = (target, name) => `<button class="btn ghost save-image" data-save="${target}" data-name="${name}">Save image</button>`;
+
+  /** The keyword map: circle size is the number of papers, circle shade the citations. */
+  function keywordMapSvg(kw) {
+    const g = window.Profile.keywordGraph(kw);
+    if (!g.nodes.length) return '';
+    const maxCount = Math.max(1, ...g.nodes.map((n) => n.count));
+    const maxCites = Math.max(1, ...g.nodes.map((n) => n.citations));
+    const radius = g.nodes.map((n) => 7 + 19 * Math.sqrt(n.count / maxCount));
+    const pos = window.Profile.layoutFree(g.nodes.length, g.links, MAP_W, MAP_H, radius, g.nodes.map((n) => textWidth(short(n.name, 28))));
+    const maxW = Math.max(1, ...g.links.map((l) => l.weight));
+    const lines = g.links.map((l) => {
+      const a = pos[l.source], b = pos[l.target];
+      return `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="#8fa3b8" ` +
+        `stroke-width="${(0.8 + 3.2 * l.weight / maxW).toFixed(1)}" stroke-opacity="0.5"><title>${escapeHtml(g.nodes[l.source].name)} and ${escapeHtml(g.nodes[l.target].name)}: ${plural(l.weight, 'paper')} with both</title></line>`;
+    }).join('');
+    const names = [];
+    const dots = g.nodes.map((n, i) => {
+      const { x, y } = pos[i];
+      const tip = `${n.name}: ${plural(n.count, 'paper')}, ${plural(n.citations, 'citation')}` +
+        (kw.source === 'analysis' ? `, ${fmtInt(n.independent)} independent` : '');
+      names.push(`<text x="${x.toFixed(1)}" y="${(y + radius[i] + 15).toFixed(1)}" text-anchor="middle">${escapeHtml(short(n.name, 28))}</text>`);
+      return `<g><title>${escapeHtml(tip)}</title><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${radius[i].toFixed(1)}" ` +
+        `fill="${shade(Math.sqrt(n.citations / maxCites))}" stroke="#fff" stroke-width="1.5"/></g>`;
+    }).join('');
+    const ramp = [0.05, 0.3, 0.55, 0.8, 1].map((t) => `<i style="background:${shade(t)}"></i>`).join('');
+    return `<svg class="graph" viewBox="0 0 ${MAP_W} ${MAP_H}" role="img" aria-label="Keyword map">${lines}${dots}${names.join('')}</svg>
+      <div class="graph-legend"><span class="ramp">fewer citations ${ramp} more</span>${saveButton('keywordGraph', 'research-keywords')}</div>
+      <p class="muted small">The ${fmtInt(g.nodes.length)} keywords with the most papers or citations. A larger circle means more papers,
+      a darker circle means more citations, and a line joins two keywords that are on the same papers.</p>`;
+  }
+
+  function metricRows(rows, metric) {
+    return rows.map((r) => ({ name: r.name, count: r[metric] || 0 })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }
+
+  /** Research keywords: the map and the ranked bars. */
+  function renderKeywords(prof, metric) {
+    const kw = prof.keywords;
+    const el = $('#keywordGraph'), bars = $('#keywordBars'), note = $('#keywordNote');
+    if (!el || !bars) return;
+    const papers = kw.tagged + kw.untagged + kw.pending;
+    if (!kw.rows.length) {
+      el.innerHTML = `<p class="muted">${kw.pending ? `Reading the keywords of ${plural(kw.pending, 'paper')} from OpenAlex.`
+        : (papers ? 'OpenAlex has no keywords for these papers.' : 'The keywords appear once the papers are matched in OpenAlex.')}</p>`;
+      bars.innerHTML = ''; if (note) note.textContent = '';
+      return;
+    }
+    el.innerHTML = keywordMapSvg(kw);
+    const label = (METRICS.find((m) => m[0] === metric) || METRICS[0])[1];
+    bars.innerHTML = `<div class="muted small">Keywords by ${escapeHtml(label.toLowerCase())}</div>${barsHtml(metricRows(kw.rows, metric), 14)}`;
+    if (note) {
+      note.textContent = `${fmtInt(kw.tagged)} of ${fmtInt(papers)} papers have keywords in OpenAlex` +
+        (kw.pending ? `, and ${fmtInt(kw.pending)} are still being read` : '') + '. ' +
+        (kw.source === 'analysis' ? 'The citations are the citing papers found by the analysis.'
+          : 'The citations are the counts of the imported profile. After the analysis in step 6 they are the citing papers it found, with the independent ones.') +
+        ' A paper with several keywords counts for each of them.';
+    }
+  }
+
+  const linkText = (l, mode) => (mode === 'cocited' ? `cited together by ${plural(l.weight, 'paper')}`
+    : (mode === 'coupled' ? `${plural(l.weight, 'shared reference')}` : 'cites'));
+
+  /** How the papers connect: the graph and the list of links next to it. */
+  function renderPaperGraph() {
+    const el = $('#paperGraph'), side = $('#paperLinks'), modesEl = $('#paperModes');
+    if (!el || !side) return;
+    const p = window.Store.get();
+    const g = window.Profile.paperGraph(p, profileView.paperMode);
+    const pending = window.Profile.missingExtras(p).length;
+    if (modesEl) {
+      modesEl.innerHTML = pillsHtml(PAPER_MODES, g.mode, 'paper-mode', {
+        cocited: g.modes.cocited ? '' : 'Run the analysis in step 6 first',
+        direct: g.modes.direct ? '' : 'No reference lists yet',
+        coupled: g.modes.coupled ? '' : 'No reference lists yet',
+      });
+    }
+    if (!g.mode || !g.nodes.length) {
+      el.innerHTML = `<p class="muted">${pending ? `Reading the reference lists of ${plural(pending, 'paper')} from OpenAlex.`
+        : 'The links appear once the papers are matched in OpenAlex.'}</p>`;
+      side.innerHTML = '';
+      return;
+    }
+    const maxCites = Math.max(1, ...g.nodes.map((n) => n.citations));
+    const radius = g.nodes.map((n) => 6 + 16 * Math.sqrt(n.citations / maxCites));
+    const labelled = new Set(g.nodes.slice(0, 8));
+    const pos = window.Profile.layoutFree(g.nodes.length, g.links, MAP_W, MAP_H, radius,
+      g.nodes.map((n) => (labelled.has(n) ? textWidth(short(n.title, 26)) : 0)));
+    const fieldCount = new Map();
+    for (const n of g.nodes) if (n.field) fieldCount.set(n.field, (fieldCount.get(n.field) || 0) + 1);
+    const fields = [...fieldCount.entries()].sort((a, b) => b[1] - a[1]).slice(0, FIELD_COLORS.length).map((x) => x[0]);
+    const colorOf = (n) => FIELD_COLORS[fields.indexOf(n.field)] || '#94a3b8';
+    const maxW = Math.max(1, ...g.links.map((l) => l.weight));
+    const lines = g.links.map((l) => {
+      const a = pos[l.source], b = pos[l.target];
+      const dx = b.x - a.x, dy = b.y - a.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
+      // An arrow stops at the rim of the circle it points to.
+      const end = l.directed ? { x: b.x - (dx / d) * (radius[l.target] + 5), y: b.y - (dy / d) * (radius[l.target] + 5) } : b;
+      return `<line data-a="${l.source}" data-b="${l.target}" x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${end.x.toFixed(1)}" y2="${end.y.toFixed(1)}" stroke="#8fa3b8" ` +
+        `stroke-width="${l.directed ? 1.3 : (0.8 + 3.2 * l.weight / maxW).toFixed(1)}" stroke-opacity="0.55"${l.directed ? ' marker-end="url(#arrow)"' : ''}/>`;
+    }).join('');
+    const names = [];
+    const dots = g.nodes.map((n, i) => {
+      const { x, y } = pos[i];
+      const tip = `${n.title}${n.year ? ' (' + n.year + ')' : ''}: ${plural(n.citations, 'citation')}` +
+        (n.independent != null ? `, ${fmtInt(n.independent)} independent` : '');
+      if (labelled.has(n)) names.push(`<text data-label="${i}" x="${x.toFixed(1)}" y="${(y + radius[i] + 15).toFixed(1)}" text-anchor="middle">${escapeHtml(short(n.title, 26))}</text>`);
+      return `<g class="node${profileView.paperNode === n.id ? ' picked' : ''}" data-node="${i}" data-id="${escapeHtml(n.id)}" tabindex="0"><title>${escapeHtml(cleanText(tip))}</title>` +
+        `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${radius[i].toFixed(1)}" fill="${colorOf(n)}" stroke="#fff" stroke-width="1.5"/></g>`;
+    }).join('');
+    const legend = fields.map((f, i) => `<span><i style="background:${FIELD_COLORS[i]}"></i>${escapeHtml(f)}</span>`);
+    if (g.nodes.some((n) => !fields.includes(n.field))) legend.push('<span><i style="background:#94a3b8"></i>Other or no area</span>');
+    const what = { cocited: 'a line joins two papers that the same citing papers cite, and a thicker line means more of them',
+      direct: 'an arrow runs from a paper to the paper of this profile that it cites',
+      coupled: 'a line joins two papers with shared references, and a thicker line means more of them' }[g.mode];
+    el.innerHTML = `<svg class="graph paper-graph" viewBox="0 0 ${MAP_W} ${MAP_H}" role="img" aria-label="Paper graph">
+      <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#8fa3b8"/></marker></defs>
+      ${lines}${dots}${names.join('')}</svg>
+      <div class="graph-legend">${legend.join('')}${saveButton('paperGraph', 'paper-links')}</div>
+      <p class="muted small">${g.total > g.nodes.length ? `The ${fmtInt(g.nodes.length)} most cited of ${fmtInt(g.total)} papers.` : `All ${fmtInt(g.nodes.length)} papers.`}
+      A larger circle means more citations, and ${what}. Click a paper to list its links.</p>`;
+
+    // The list next to the graph: the strongest links, or the links of the paper that was clicked.
+    const picked = g.nodes.findIndex((n) => n.id === profileView.paperNode);
+    const title = (i) => `${esc(short(g.nodes[i].title, 70))}${g.nodes[i].year ? ` <span class="muted">(${g.nodes[i].year})</span>` : ''}`;
+    const order = g.links.slice().sort((a, b) => b.weight - a.weight || b.strength - a.strength);
+    if (picked < 0) {
+      side.innerHTML = `<div class="muted small">${g.links.length ? 'Strongest links' : 'No links of this kind between these papers.'}</div>
+        <ol class="link-list">${order.slice(0, 5).map((l) => `<li>${title(l.source)}<div class="muted small">${g.mode === 'direct' ? 'cites' : 'and'}</div>${title(l.target)}
+          ${g.mode === 'direct' ? '' : `<div class="muted small">${linkText(l, g.mode)}</div>`}</li>`).join('')}</ol>`;
+    } else {
+      const n = g.nodes[picked];
+      const mine = order.filter((l) => l.source === picked || l.target === picked);
+      side.innerHTML = `<div><strong>${esc(n.title)}</strong>${n.year ? ` <span class="muted">(${n.year})</span>` : ''}</div>
+        <div class="muted small">${plural(n.citations, 'citation')}${n.independent != null ? `, ${fmtInt(n.independent)} independent` : ''}${n.field ? ', ' + escapeHtml(n.field) : ''}</div>
+        ${mine.length ? `<ol class="link-list">${mine.slice(0, 12).map((l) => {
+          const other = l.source === picked ? l.target : l.source;
+          const text = g.mode === 'direct' ? (l.source === picked ? 'cites this paper of the profile' : 'is cited by this paper of the profile') : linkText(l, g.mode);
+          return `<li>${title(other)}<div class="muted small">${text}</div></li>`;
+        }).join('')}</ol>` : '<p class="muted small">No links of this kind for this paper.</p>'}
+        <button class="btn ghost" data-paper-node="">Show the strongest links</button>`;
+    }
+  }
 
   function regionName(code) {
     try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) || code; } catch (e) { return code; }
@@ -242,7 +408,7 @@
       .concat(topCountries.map((c, i) => `<span><i style="background:${COUNTRY_COLORS[i]}"></i>${escapeHtml(regionName(c))}</span>`));
     if (prof.countries.length > topCountries.length || prof.coauthors.some((c) => !c.country)) legend.push('<span><i style="background:#94a3b8"></i>Other or unknown</span>');
     return `<svg class="graph" viewBox="0 0 ${GRAPH_W} ${GRAPH_H}" role="img" aria-label="Coauthor network">${lines}${dots}${names.join('')}</svg>
-      <div class="graph-legend">${legend.join('')}</div>
+      <div class="graph-legend">${legend.join('')}${saveButton('profileGraph', 'coauthor-network')}</div>
       <p class="muted small">The ${fmtInt(g.nodes.length - 1)} coauthors with the most shared papers. A larger circle means more shared papers,
       and a line joins two coauthors who wrote a paper of this profile together.</p>`;
   }
@@ -300,12 +466,20 @@
       stat('Countries', fmtInt(prof.countries.length)) +
       stat('Years', span);
     const a = prof.areas;
+    // Areas and keywords are ranked by papers, by citations, or by the independent citations of the analysis.
+    const analysed = a.source === 'analysis';
+    const metric = profileView.metric === 'independent' && !analysed ? 'citations' : profileView.metric;
+    if ($('#profileMetric')) {
+      $('#profileMetric').innerHTML = pillsHtml(METRICS, metric, 'metric', analysed ? {} : { independent: 'Run the analysis in step 6 first' });
+    }
     $('#profileAreas').innerHTML = a.tagged
-      ? `<div class="muted small">Fields</div>${barsHtml(a.fields, 5)}
-         <div class="muted small" style="margin-top:12px">Topics</div>${barsHtml(a.topics, 8, '#15803D')}
+      ? `<div class="muted small">Fields</div>${barsHtml(metricRows(a.fields, metric), 5)}
+         <div class="muted small" style="margin-top:12px">Topics</div>${barsHtml(metricRows(a.topics, metric), 8, '#15803D')}
          ${a.untagged ? `<p class="muted small">${fmtInt(a.untagged)} paper(s) have no topic in OpenAlex.</p>` : ''}`
       : '<p class="muted">The research areas appear once the papers are matched in OpenAlex.</p>';
     $('#profileGraph').innerHTML = graphSvg(prof);
+    renderKeywords(prof, metric);
+    renderPaperGraph();
     $('#coauthorTable').innerHTML = coauthorTableHtml(prof.coauthors);
   }
 
@@ -410,11 +584,13 @@
     const p = window.Store.get();
     window.Resolver.linkDuplicates(p.papers);
     const included = p.papers.filter(window.Util.counted);
-    const ready = included.filter((x) => x.authorsVerified && x.openalexId);
-    const open = included.filter((x) => !(x.authorsVerified && x.openalexId));
+    const ready = included.filter(window.Util.ready);
+    const open = included.filter((x) => !window.Util.ready(x));
     // A paper with no citations on Scholar adds nothing to the count either way.
     const notReady = open.filter((x) => x.scholarCitedBy !== 0);
     const uncited = open.length - notReady.length;
+    const tentative = notReady.filter((x) => x.resolveStatus === 'ambiguous').length;
+    const unmatched = notReady.length - tentative;
     const a = p.analysis;
     const doneIds = new Set((a && a.donePaperIds) || []);
     const resuming = !!(a && (a.fetchFailed || []).length && doneIds.size);
@@ -435,13 +611,13 @@
           : 'This is a long record. Without a key, OpenAlex allows 1,000 calls a day for your whole network. A free OpenAlex key allows 10,000 a day. Add one in step 1 before you run.'}</div>` : ''}
       ${notReady.length ? `
         <div class="skip-note">
-          <strong>${fmtInt(notReady.length)} paper(s) cannot be analysed yet.</strong> They have no match in OpenAlex.
+          <strong>${fmtInt(notReady.length)} paper(s) cannot be analysed yet.</strong>
           <ul>
-            <li>Click <strong>Retry</strong> below to look them up again.</li>
-            <li>Or open <strong>step 3</strong>, pick the correct match for a paper marked “ambiguous”, or enter its DOI with <strong>Set DOI</strong>.</li>
+            ${tentative ? `<li>${fmtInt(tentative)} have a tentative match. Open <strong>step 3</strong>, choose “Papers to review”, and click <strong>Use</strong> on the right paper.</li>` : ''}
+            ${unmatched ? `<li>${fmtInt(unmatched)} have no match in OpenAlex. Click <strong>Retry</strong> below to look them up again, or enter the DOI in step 3 with <strong>Set DOI</strong>.</li>` : ''}
           </ul>
-          <button class="btn" data-action="retry-unresolved">Retry the ${fmtInt(notReady.length)} unresolved paper(s)</button>
-          <span id="preflightRetry" class="muted"></span>
+          ${unmatched ? `<button class="btn" data-action="retry-unresolved">Retry the ${fmtInt(unmatched)} unmatched paper(s)</button>
+          <span id="preflightRetry" class="muted"></span>` : ''}
           <details style="margin-top:8px"><summary class="muted">Show the ${fmtInt(notReady.length)} paper(s)</summary>
             <ul class="muted">${notReady.slice(0, 300).map((x) => `<li>${escapeHtml(x.title)} <em>(${escapeHtml(x.resolveStatus || 'unresolved')})</em></li>`).join('')}</ul>
           </details>
@@ -498,7 +674,7 @@
       // added up, and the paper is counted once.
       const main = x.duplicateOf ? byId.get(x.duplicateOf) : x;
       if (!main) continue;
-      const matched = !!(main.authorsVerified && main.openalexId);
+      const matched = window.Util.ready(main);
       if (matched && (!done.size || done.has(main.id))) {
         out.scholar += x.scholarCitedBy; out.entries++;
         scholarOf.set(main, (scholarOf.get(main) || 0) + x.scholarCitedBy);
@@ -522,6 +698,9 @@
     const parts = [`Google Scholar shows <strong>${fmtInt(c.scholar)}</strong> citations for the ${fmtInt(c.papers)} papers analysed here` +
       (c.entries > c.papers ? `, which the profile lists as ${fmtInt(c.entries)} entries` : '') + '. ' +
       `This report found <strong>${fmtInt(c.found)}</strong> citing papers with an author list.`];
+    if (a.joinedVersions) {
+      parts.push(`${fmtInt(a.joinedVersions)} citing ${a.joinedVersions === 1 ? 'paper is' : 'papers are'} in OpenAlex twice, as a preprint and as the published paper, and ${a.joinedVersions === 1 ? 'is' : 'are'} counted once.`);
+    }
     if (c.found < c.scholar) {
       parts.push('Scholar also counts theses, reports, books and web copies that have no record in OpenAlex, so their authors cannot be checked. ' +
         'Tick Semantic Scholar in step 6 to add citing papers that OpenAlex lacks.');
@@ -532,8 +711,8 @@
         '. Check them in step 3 and correct the match with Set DOI.');
     }
     if (c.unmatchedPapers) {
-      parts.push(`<strong>${fmtInt(c.unmatchedCites)}</strong> more Scholar citations belong to ${fmtInt(c.unmatchedPapers)} paper(s) with no OpenAlex match. ` +
-        'Open step 3, choose “Papers to review”, and use Find or Set DOI on them.');
+      parts.push(`<strong>${fmtInt(c.unmatchedCites)}</strong> more Scholar citations belong to ${fmtInt(c.unmatchedPapers)} paper(s) with no confirmed OpenAlex match. ` +
+        'Open step 3, choose “Papers to review”, and confirm the match or use Find or Set DOI on them.');
     }
     return `<div class="note">${parts.join(' ')}</div>`;
   }
@@ -737,9 +916,46 @@
       pagerHtml(list.length, pg, ROWS_PER_PAGE, 'citations');
   }
 
+  /**
+   * Download the graph inside `container` as a PNG at twice its size, with a
+   * caption line under it. The picture is drawn in the browser.
+   */
+  function saveGraphImage(container, name, caption) {
+    const svg = container && container.querySelector('svg');
+    if (!svg) return;
+    const vb = svg.viewBox.baseVal;
+    const W = vb.width, H = vb.height + 30;
+    const clone = svg.cloneNode(true);
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    clone.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    clone.setAttribute('width', W * 2); clone.setAttribute('height', H * 2);
+    clone.insertAdjacentHTML('afterbegin',
+      '<style>text{font:15px "Arial Narrow","Archivo Narrow",Arial,sans-serif;fill:#111827;paint-order:stroke;stroke:#F4F6F9;stroke-width:3px}' +
+      '.g-owner{font-weight:700}.cap{font-size:13px;fill:#5b6676;stroke:none}</style>' +
+      `<rect width="${W}" height="${H}" fill="#F4F6F9"/>`);
+    clone.insertAdjacentHTML('beforeend', `<text class="cap" x="12" y="${H - 11}">${escapeHtml(caption)}</text>`);
+    const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(clone)], { type: 'image/svg+xml;charset=utf-8' }));
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = W * 2; canvas.height = H * 2;
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      canvas.toBlob((blob) => {
+        if (!blob) return;
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = `${name}.png`;
+        document.body.appendChild(a); a.click();
+        setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(a.href); }, 400);
+      }, 'image/png');
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); toast('The picture could not be drawn in this browser.'); };
+    img.src = url;
+  }
+
   window.UI = {
     $, $$, toast, setStep, markStepDone, status, renderVariants, renderAuthorMatches,
     renderPapers, renderCoauthors, renderProfile, pooledCoauthors, renderPreflight, renderDashboard, renderTable,
-    renderJournalIFPreview, estimateRun, budgetLine, coverage,
+    renderJournalIFPreview, estimateRun, budgetLine, coverage, saveGraphImage, renderPaperGraph,
   };
 })();

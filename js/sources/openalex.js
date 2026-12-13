@@ -108,6 +108,55 @@
     return shapeWork(w);
   }
 
+  /** The bare OpenAlex work id ("W2741809807") of an id or its URL. */
+  function bareWork(id) {
+    const m = String(id || '').match(/W\d+$/i);
+    return m ? m[0].toUpperCase() : null;
+  }
+
+  const KEYWORDS_KEPT = 6;         // per paper, the ones OpenAlex scores highest
+  const KEYWORD_MIN_SCORE = 0.3;   // below this OpenAlex itself is unsure
+
+  /** The keywords OpenAlex assigns to a work, best score first. */
+  function extractKeywords(work) {
+    return ((work && work.keywords) || [])
+      .filter((k) => k && k.display_name && !(typeof k.score === 'number' && k.score < KEYWORD_MIN_SCORE))
+      .sort((a, b) => (b.score || 0) - (a.score || 0))
+      .slice(0, KEYWORDS_KEPT)
+      .map((k) => window.Util.cleanText(k.display_name))
+      .filter(Boolean);
+  }
+
+  /**
+   * Keywords, research area and reference list of one work. A single-record
+   * lookup, which OpenAlex serves free of charge.
+   * @returns {Promise<{topic, keywords:string[], refs:string[]}|null>} null when OpenAlex has no such work
+   */
+  async function getExtras(id) {
+    const bare = bareWork(id);
+    if (!bare) return null;
+    const url = `${AppConfig.openAlexBase}/works/${bare}?select=id,primary_topic,keywords,referenced_works&${mailtoParam()}`;
+    const w = await fetchJSON(url, { retries: 2 });
+    if (!w) return null;
+    return {
+      topic: extractTopic(w),
+      keywords: extractKeywords(w),
+      refs: [...new Set((w.referenced_works || []).map(bareWork).filter(Boolean))],
+    };
+  }
+
+  /** One author record by ORCID or OpenAlex author id. A single-record lookup, free of charge. */
+  async function getAuthor(idOrOrcid) {
+    const s = String(idOrOrcid || '').trim();
+    const orcid = s.match(/\d{4}-\d{4}-\d{4}-\d{3}[\dX]/i);
+    const id = s.match(/A\d+$/i);
+    if (!orcid && !id) return null;
+    const key = orcid ? 'orcid:' + orcid[0].toUpperCase() : id[0].toUpperCase();
+    const a = await fetchJSON(`${AppConfig.openAlexBase}/authors/${key}?${mailtoParam()}`, { retries: 1, bypassCircuit: true, quick: true });
+    if (!a || !a.id) return null;
+    return { openalexId: a.id, name: a.display_name || '', worksCount: a.works_count || 0, citedByCount: a.cited_by_count || 0 };
+  }
+
   /** Search works by title (optionally constrained by year). Returns shaped candidates. */
   async function searchByTitle(title, year, perPage = 10) {
     if (!title) return [];
@@ -299,6 +348,6 @@
 
   window.OpenAlex = {
     getByDoi, getById, searchByTitle, getCitingWorks, getAuthorWorks, getFullAuthors, searchAuthors, getSources,
-    shapeWork, extractAuthors, hasKey,
+    shapeWork, extractAuthors, extractKeywords, getExtras, getAuthor, hasKey,
   };
 })();

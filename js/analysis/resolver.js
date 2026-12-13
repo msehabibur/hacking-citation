@@ -150,7 +150,8 @@
    * @returns {number} how many entries are marked as duplicates
    */
   function linkDuplicates(papers) {
-    const list = (papers || []).filter((p) => p.include && workKey(p.openalexId));
+    // A tentative match is not proof that two entries are one paper.
+    const list = (papers || []).filter((p) => p && p.include && p.resolveStatus !== 'ambiguous' && workKey(p.openalexId));
     const records = (p) => [workKey(p.openalexId), ...(p.versions || []).map((v) => workKey(v.openalexId))].filter(Boolean);
     const parent = new Map(list.map((p) => [p, p]));
     const find = (p) => { while (parent.get(p) !== p) { parent.set(p, parent.get(parent.get(p))); p = parent.get(p); } return p; };
@@ -163,7 +164,7 @@
     }
     const groups = new Map();
     for (const p of list) { const r = find(p); const g = groups.get(r); if (g) g.push(p); else groups.set(r, [p]); }
-    for (const p of (papers || [])) delete p.duplicateOf;
+    for (const p of (papers || [])) if (p) delete p.duplicateOf;
     let marked = 0;
     for (const g of groups.values()) {
       if (g.length < 2) continue;
@@ -352,9 +353,11 @@
         applyCanonical(paper, scored[0].work, scored[0].src);
         paper.resolveStatus = paper.authorsVerified ? 'resolved' : 'unresolved';
       } else if (scored.length && scored[0].score >= AMBIGUOUS_MIN) {
-        // Tentatively apply best but flag for review.
+        // The best candidate is shown, and it is left out of the analysis until the
+        // user confirms it: a look-alike title can belong to another paper.
         applyCanonical(paper, scored[0].work, scored[0].src);
         paper.resolveStatus = 'ambiguous';
+        paper.authorsVerified = false;
       } else {
         paper.resolveStatus = 'unresolved';
         paper.authorsVerified = false;
@@ -371,10 +374,10 @@
             if (typeof w.citedByCount === 'number') paper.oaCitedBy = w.citedByCount;
             if (w.topic) paper.topic = w.topic;
             if ((w.authors || []).length) {
-              paper.authors = w.authors; paper.authorsVerified = true;
+              paper.authors = w.authors; paper.authorsVerified = paper.resolveStatus !== 'ambiguous';
               paper.authorsSource = 'OpenAlex (via DOI)';
             }
-            if (paper.authorsVerified && paper.resolveStatus !== 'ambiguous') paper.resolveStatus = 'resolved';
+            if (paper.authorsVerified) paper.resolveStatus = 'resolved';
           }
         } catch (e) { /* keep prior status */ }
       }

@@ -49,7 +49,7 @@
    * ------------------------------------------------------------------ */
   function buildKey(project) {
     const { normTitle, cleanText, nowIso } = util();
-    const cites = project.analysis.citations;
+    const cites = (project.analysis && project.analysis.citations) || [];
     const byPaper = new Map(); // citedPaperId -> {citedTitle, set}
     for (const c of cites) {
       if (c.classification !== 'independent') continue;

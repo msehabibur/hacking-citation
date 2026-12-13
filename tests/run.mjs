@@ -34,6 +34,7 @@ function loadApp(extraGlobals = {}) {
     clearTimeout,
     setInterval,
     clearInterval,
+    AbortController,
     encodeURIComponent,
     decodeURIComponent,
     fetch: extraGlobals.fetch || (() => Promise.reject(new Error('unexpected fetch'))),
@@ -916,6 +917,277 @@ test('independence: the same OpenAlex author id marks a citation as dependent un
   assert.match(hit.justification, /OpenAlex author A5071982811/);
   const miss = win.Independence.classifyOne(cited, { authors: [{ name: 'Jane Married', openalexId: 'A999' }, { name: 'Bob Lee' }] }, matcher);
   assert.equal(miss.classification, 'independent');
+});
+
+/* ---------------- tentative matches, citing versions, broken input ---------------- */
+test('resolver: a tentative match stays out of the analysis until it is confirmed', async () => {
+  const win = loadApp();
+  const paper = (id, extra) => ({ id, title: `Paper ${id}`, include: true, authorsVerified: true, openalexId: `https://openalex.org/W${id}`,
+    authors: [{ name: 'Jane Q. Example' }], oaCitedBy: 3, ...extra });
+  const sure = paper('1', { resolveStatus: 'resolved' });
+  const maybe = paper('2', { resolveStatus: 'ambiguous' });
+  assert.equal(win.Util.ready(sure), true);
+  assert.equal(win.Util.ready(maybe), false);
+  // A tentative entry is never joined to another entry as a duplicate.
+  const twin = paper('1b', { openalexId: sure.openalexId, resolveStatus: 'ambiguous' });
+  assert.equal(win.Resolver.linkDuplicates([sure, twin, null]), 0);
+  const asked = [];
+  win.OpenAlex.getCitingWorks = async (id, opts) => {
+    asked.push(id);
+    opts.onPage([{ openalexId: 'C1', doi: '10.5555/c1', title: 'Citing one', year: 2024, authors: [{ name: 'Bob Lee' }] }]);
+    return { total: 1, fetched: 1 };
+  };
+  const out = await win.Independence.analyze({ papers: [sure, maybe], aliases: [] }, { autoImpact: false });
+  assert.deepEqual(asked, [sure.openalexId]);
+  assert.equal(out.citations.length, 1);
+  assert.equal(win.Profile.build({ papers: [sure, maybe], aliases: [], meta: {} }).papers, 1);
+});
+
+test('independence: a citing preprint and its published version are one citation', async () => {
+  const win = loadApp();
+  const authors = [{ name: 'Bob Lee' }, { name: 'Chen Okafor' }];
+  const title = 'Defect chemistry of wide gap oxides from first principles';
+  win.OpenAlex.getCitingWorks = async (id, opts) => {
+    opts.onPage([
+      { openalexId: 'C1', doi: '10.48550/arxiv.1', title, year: 2023, type: 'preprint', venue: 'arXiv', authors },
+      { openalexId: 'C2', doi: '10.5555/journal.2', title: title.toUpperCase() + '.', year: 2024, type: 'article', venue: 'Physical Review B', authors },
+      { openalexId: 'C3', doi: '10.5555/other.3', title, year: 2024, type: 'article', authors: [{ name: 'Dana Novak' }] },   // same title, other authors
+      { openalexId: 'C4', doi: '10.5555/short.4', title: 'Editorial', year: 2024, authors },
+      { openalexId: 'C5', doi: '10.5555/short.5', title: 'Editorial', year: 2024, authors },                                  // too short a title to join
+      null,
+    ]);
+    return { total: 5, fetched: 5 };
+  };
+  const out = await win.Independence.analyze({ papers: [bigPaper()], aliases: [] }, { autoImpact: false });
+  assert.equal(out.citations.length, 4);
+  assert.equal(out.joinedVersions, 1);
+  const joined = out.citations.find((c) => c.versionsJoined === 2);
+  assert.equal(joined.venue, 'Physical Review B');      // the published version is the one reported
+  assert.equal(joined.year, 2024);
+});
+
+test('independence: the ratio is empty when no citation could be classified', () => {
+  const win = loadApp();
+  const none = win.Independence.computeSummary([], [], []);
+  assert.equal(none.independentRatio, null);
+  const unverified = win.Independence.computeSummary(
+    [{ id: 'c1', citedPaperId: 'p1', classification: 'unverified', citingAuthors: [] }, null, 'junk'], [], []);
+  assert.equal(unverified.independentRatio, null);
+  assert.equal(unverified.totalIndependent, 0);
+  assert.equal(win.Util.fmtInt(NaN), '');
+  assert.equal(win.Util.normTitle(null), '');
+});
+
+test('independence: reclassify checks authors past the first 100 and drops removed papers', async () => {
+  const fake = fakeOpenAlex({ total: 20, dependentEvery: 0, bigTeamEvery: 10 });
+  const win = loadApp({ fetch: fake.fetch });
+  const project = { papers: [bigPaper()], aliases: [] };
+  const out = await win.Independence.analyze(project, { autoImpact: false });
+  const big = out.citations.filter((c) => c.fullListChecked);
+  assert.equal(big.length, 2);                                           // works 1 and 11, the owner at position 140
+  assert.equal(big[0].citingAuthorsRest.length, 150);                   // every name that the list call did not give
+  assert.ok(big[0].citingAuthorsRest.includes('Jane Q. Example'));
+  // A second run over the saved records gives the same answer as the fresh run.
+  const again = win.Independence.reclassify(project, out.citations, null);
+  assert.equal(again.summary.totalIndependent, out.summary.totalIndependent);
+  assert.equal(again.citations.filter((c) => c.classification === 'dependent').length, 2);
+  // A coauthor added by hand to the cited paper is found at position 120 of a long list.
+  project.papers[0].authors.push({ name: 'Team120 Member1x120' });
+  const edited = win.Independence.reclassify(project, out.citations, null);
+  assert.equal(edited.citations.find((c) => c.id === big[0].id).classification, 'dependent');
+  // Citations of a paper that left the list go with it, and broken records are skipped.
+  const gone = win.Independence.reclassify({ papers: [null], aliases: [] }, out.citations.concat([null, 7]), null);
+  assert.equal(gone.citations.length, 0);
+  assert.equal(gone.summary.independentRatio, null);
+});
+
+test('names: a name in another script matches its own spelling only', () => {
+  const { NameMatcher } = loadApp().Names;
+  const m = new NameMatcher([null, 'x', ['Jane Q. Example', null, 7, 'J. Example']]);
+  assert.equal(m.same('王伟', '王伟'), true);
+  assert.equal(m.same('王伟', '李娜'), false);
+  assert.equal(m.same('Иван Петров', 'Иван Петров'), true);
+  assert.equal(m.same('Jane Q. Example', 'J. Example'), true);
+  assert.equal(m.same(null, undefined), false);
+  assert.equal(m.same('', ''), false);
+});
+
+test('store: a damaged or foreign project file is repaired or refused', async () => {
+  const win = loadApp();
+  const load = (body) => win.Store.loadFromFile({ text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) });
+  await assert.rejects(load('{ not json'), /not a project file/);
+  await assert.rejects(load([1, 2, 3]), /not a project file/);
+  await assert.rejects(load({ hello: 'world' }), /not a project file/);
+  await assert.rejects(load({ meta: 'broken', papers: [] }), /not a project file/);
+  const p = await load({
+    meta: { authorNameVariants: 'Jane' }, aliases: 'x', manualLog: null, impact: 5,
+    papers: [
+      null, 'text',
+      { id: 'a', title: 12, authors: 'Jane', year: 'next year', include: undefined, keywords: 'dft', refs: { a: 1 }, candidates: 3 },
+      { id: 'a', title: '<img src=x onerror=alert(1)>', authors: [{ name: 'Ok Name', institutions: 'MIT' }, null, { name: 5 }],
+        resolveStatus: 'ambiguous', authorsVerified: true, openalexId: 'W1' },
+    ],
+    analysis: { citations: [{ id: 'c1', citedPaperId: 'a', citingAuthors: 'Bob', contexts: 'x' }, null, 4] },
+  });
+  assert.equal(p.papers.length, 2);
+  assert.notEqual(p.papers[0].id, p.papers[1].id);              // a repeated id is replaced
+  assert.equal(typeof p.papers[0].title, 'string');
+  assert.equal(p.papers[0].year, null);
+  assert.equal(p.papers[0].include, true);
+  assert.ok(Array.isArray(p.papers[0].authors) && Array.isArray(p.papers[0].candidates));
+  assert.equal(p.papers[1].authorsVerified, false);             // a tentative match is never verified
+  assert.equal(p.papers[1].authors.length, 1);
+  assert.ok(Array.isArray(p.aliases) && Array.isArray(p.manualLog));
+  assert.equal(typeof p.meta, 'object');
+  assert.equal(p.analysis.citations.length, 1);
+  assert.ok(Array.isArray(p.analysis.citations[0].citingAuthors));
+  // The repaired project goes through every analysis module without an error.
+  win.Resolver.linkDuplicates(p.papers);
+  const profile = win.Profile.build(p);
+  assert.equal(Number.isFinite(profile.papers), true);
+  const redo = win.Independence.reclassify(p, p.analysis.citations, null);
+  assert.equal(Number.isNaN(redo.summary.totalCitations), false);
+});
+
+/* ---------------- keywords and paper links ---------------- */
+test('openalex: keywords, topic and references of a work are read in one free lookup', async () => {
+  const urls = [];
+  const win = loadApp({ fetch: async (url) => {
+    urls.push(String(url));
+    if (/W404/.test(url)) return { ok: false, status: 404, headers: { get: () => null }, json: async () => ({}), text: async () => '' };
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({
+      id: 'https://openalex.org/W7',
+      primary_topic: { display_name: 'Defects in semiconductors', subfield: { display_name: 'Condensed Matter Physics' },
+        field: { display_name: 'Physics and Astronomy' }, domain: { display_name: 'Physical Sciences' } },
+      keywords: [{ display_name: 'Weak one', score: 0.1 }, { display_name: 'Point defects', score: 0.6 }, { display_name: 'Density functional theory', score: 0.9 },
+        null, { score: 0.8 }, ...Array.from({ length: 9 }, (_, i) => ({ display_name: `Extra ${i}`, score: 0.4 }))],
+      referenced_works: ['https://openalex.org/W1', 'W2', null, 5],
+    }) };
+  } });
+  const x = await win.OpenAlex.getExtras('https://openalex.org/W7');
+  assert.equal(urls.length, 1);
+  assert.match(urls[0], /\/works\/W7\?select=id,primary_topic,keywords,referenced_works/);
+  assert.equal(x.keywords.length, 6);
+  assert.deepEqual([...x.keywords.slice(0, 2)], ['Density functional theory', 'Point defects']);
+  assert.ok(!x.keywords.includes('Weak one'));
+  assert.deepEqual([...x.refs], ['W1', 'W2']);
+  assert.equal(x.topic.field, 'Physics and Astronomy');
+  assert.deepEqual([...win.OpenAlex.extractKeywords(null)], []);
+  assert.equal(await win.OpenAlex.getExtras(''), null);
+});
+
+test('profile: keywords carry papers and citations, and the map stays inside its box', () => {
+  const win = loadApp();
+  const paper = (n, keywords, cited, extra = {}) => ({ id: `p${n}`, title: `Paper ${n}`, year: 2015 + n, include: true, authorsVerified: true,
+    openalexId: `https://openalex.org/W${n}`, authors: [{ name: 'Jane Q. Example' }], scholarCitedBy: cited, keywords, ...extra });
+  const project = { meta: {}, aliases: [], papers: [
+    paper(1, ['Point defects', 'Density functional theory'], 100),
+    paper(2, ['point defects', 'Machine learning', '  ', 7], 40),
+    paper(3, ['Machine learning'], 10),
+    paper(4, [], 5),
+    paper(5, undefined, 5),                                       // not looked up yet
+    paper(6, ['Point defects'], 900, { include: false }),         // left out by the user
+    paper(7, ['Point defects'], 900, { resolveStatus: 'ambiguous' }),
+  ] };
+  const kw = win.Profile.keywords(project);
+  assert.equal(kw.tagged, 3);
+  assert.equal(kw.untagged, 1);
+  assert.equal(kw.pending, 1);
+  const row = (name) => kw.rows.find((r) => r.name.toLowerCase() === name);
+  assert.equal(row('point defects').count, 2);                    // the two spellings are one keyword
+  assert.equal(row('point defects').citations, 140);
+  assert.equal(row('machine learning').citations, 50);
+  assert.equal(row('point defects').independent, null);           // no analysis yet
+  // With an analysis the citations are the ones it found, with the independent ones.
+  project.analysis = { citations: [{ id: 'c' }], perPaper: [{ paperId: 'p1', total: 80, independent: 60 }, { paperId: 'p2', total: 30, independent: 30 }, { paperId: 'p3', total: 0, independent: 0 }, null] };
+  const after = win.Profile.keywords(project);
+  const pd = after.rows.find((r) => r.name.toLowerCase() === 'point defects');
+  assert.equal(pd.citations, 110);
+  assert.equal(pd.independent, 90);
+  const g = win.Profile.keywordGraph(after);
+  assert.equal(g.nodes.length, 3);
+  assert.ok(g.links.length >= 2);
+  const pos = win.Profile.layoutFree(g.nodes.length, g.links, 760, 470, g.nodes.map(() => 12), g.nodes.map((n) => n.name.length * 6));
+  assert.equal(pos.length, 3);
+  assert.ok(pos.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y) && q.x >= 0 && q.x <= 760 && q.y >= 0 && q.y <= 470));
+  // Degenerate graphs: nothing, one node, and 60 nodes with no link.
+  assert.equal(win.Profile.layoutFree(0, [], 760, 470).length, 0);
+  const odd = win.Profile.layoutFree(3, [{ source: 0, target: 1 }, { source: 2, target: 9, strength: 1 }, null, { source: 1, target: 1 }], 760, 470, [], ['a', null]);
+  assert.ok(odd.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y)));     // links with no strength or a missing end
+  assert.ok(Number.isFinite(win.Profile.layoutFree(1, [], 760, 470)[0].x));
+  assert.ok(win.Profile.layoutFree(60, [], 760, 470).every((q) => Number.isFinite(q.x) && Number.isFinite(q.y)));
+  const empty = win.Profile.keywordGraph(win.Profile.keywords({ papers: [] }));
+  assert.equal(empty.nodes.length, 0);
+});
+
+test('profile: papers are linked by citing each other, shared references and shared citing papers', () => {
+  const win = loadApp();
+  const W = (n) => `https://openalex.org/W${n}`;
+  const paper = (n, refs, cited) => ({ id: `p${n}`, title: `Paper ${n}`, year: 2015 + n, include: true, authorsVerified: true,
+    openalexId: W(n), authors: [{ name: 'Jane Q. Example' }], scholarCitedBy: cited, refs });
+  const project = { meta: {}, aliases: [], papers: [
+    paper(1, ['W900', 'W901', 'W902'], 50),
+    paper(2, ['W1', 'W900', 'W901'], 30),                 // cites paper 1 and shares two references with it
+    paper(3, ['W2', 'W902'], 20),                         // cites paper 2; one shared reference is too few for a link
+    paper(4, undefined, 10),
+  ] };
+  const direct = win.Profile.paperGraph(project, 'direct');
+  assert.equal(direct.mode, 'direct');
+  assert.equal(direct.nodes.length, 4);
+  const name = (g, l) => `${g.nodes[l.source].id}>${g.nodes[l.target].id}`;
+  assert.deepEqual([...direct.links.map((l) => name(direct, l))].sort(), ['p2>p1', 'p3>p2']);
+  const coupled = win.Profile.paperGraph(project, 'coupled');
+  assert.equal(coupled.links.length, 1);
+  assert.equal(coupled.links[0].weight, 2);
+  assert.equal(direct.modes.cocited, false);
+  // Without an analysis, "cited together" falls back to a kind that has data.
+  assert.notEqual(win.Profile.paperGraph(project, 'cocited').mode, 'cocited');
+  const rec = (paperId, n) => ({ id: `${paperId}-${n}`, citedPaperId: paperId, citingTitle: `Citing ${n}`, doi: `10.5555/c${n}`, classification: 'independent' });
+  project.analysis = { citations: [rec('p1', 1), rec('p2', 1), rec('p1', 2), rec('p2', 2), rec('p3', 2), rec('p4', 3)],
+    perPaper: [1, 2, 3, 4].map((n) => ({ paperId: `p${n}`, total: 2, independent: 2 })) };
+  const co = win.Profile.paperGraph(project, 'cocited');
+  assert.equal(co.mode, 'cocited');
+  const pair = co.links.find((l) => [co.nodes[l.source].id, co.nodes[l.target].id].sort().join() === 'p1,p2');
+  assert.equal(pair.weight, 2);                         // citing papers 1 and 2 cite both
+  assert.equal(co.links.some((l) => co.nodes[l.source].id === 'p4' || co.nodes[l.target].id === 'p4'), false);
+  // No papers, and a cap on the number drawn.
+  assert.equal(win.Profile.paperGraph({ papers: [] }, 'direct').nodes.length, 0);
+  assert.equal(win.Profile.paperGraph(project, 'direct', 2).nodes.length, 2);
+});
+
+test('scholar: a relay that sends the first page again does not loop', async () => {
+  const row = (i) => `<tr class="gsc_a_tr"><td class="gsc_a_t"><a class="gsc_a_at" href="/citations?view_op=view_citation&citation_for_view=u:${i}">Paper number ${i}</a>` +
+    `<div class="gs_gray">J Example</div><div class="gs_gray">Journal ${i}, 2020</div></td>` +
+    `<td class="gsc_a_c"><a class="gsc_a_ac">${i}</a></td><td class="gsc_a_y"><span class="gsc_a_h">2020</span></td></tr>`;
+  const page = `<html><body><div id="gsc_prf_in">Jane Q. Example</div><table>${Array.from({ length: 100 }, (_, i) => row(i + 1)).join('')}</table></body></html>`;
+  // A stand-in for the browser's HTML parser, for the few lookups the profile reader makes.
+  const text = (html) => html.replace(/<[^>]+>/g, '').trim();
+  const pick = (html, cls) => {
+    const m = html.match(new RegExp(`<(\\w+)[^>]*(?:class|id)="${cls}"([^>]*)>([\\s\\S]*?)</\\1>`));
+    return m ? { textContent: text(m[3]), getAttribute: (n) => ((m[0].match(new RegExp(`${n}="([^"]*)"`)) || [])[1] || null) } : null;
+  };
+  const node = (html) => ({
+    querySelector: (sel) => sel.split(',').map((x) => pick(html, x.trim().replace(/^[.#]/, '').split(' ')[0])).find(Boolean) || null,
+    querySelectorAll: (sel) => {
+      const cls = sel.replace(/^[.#]/, '');
+      if (cls === 'gsc_a_tr') return html.split('<tr class="gsc_a_tr">').slice(1).map((r) => node(r.split('</tr>')[0]));
+      return [...html.matchAll(new RegExp(`<div class="${cls}">([\\s\\S]*?)</div>`, 'g'))].map((m) => ({ textContent: text(m[1]) }));
+    },
+  });
+  let calls = 0;
+  const win = loadApp({
+    DOMParser: class { parseFromString(html) { return node(html); } },
+    fetch: async () => { calls++; return { ok: true, status: 200, headers: { get: () => 'text/html' }, text: async () => page, json: async () => ({}) }; },
+  });
+  const one = win.Scholar.parseProfileHtml(page);
+  assert.equal(one.papers.length, 100);
+  assert.equal(one.papers[4].citedBy, 5);
+  const before = calls;
+  const out = await win.Scholar.fetchProfile('https://scholar.google.com/citations?user=AAAAAAAAAAAJ');
+  assert.equal(out.papers.length, 100);
+  assert.equal(out.partial, true);
+  const relays = (calls - before) / 2;                 // two pages were asked for, on every relay at once
+  assert.ok(Number.isInteger(relays) && relays >= 1, `pages asked: ${calls - before}`);
 });
 
 /* ---------------- run ---------------- */

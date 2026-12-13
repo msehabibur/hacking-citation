@@ -235,7 +235,10 @@
 
     let merged = null;
     let cstart = 0;
-    for (let page = 0; page < 40; page++) {
+    const MAX_PAGES = 100;   // 10,000 publications
+    const seen = new Set();
+    const entryKey = (p) => `${p.title}|${p.year || ''}|${p.citedBy}|${p.scholarUrl || ''}`;
+    for (let page = 0; page < MAX_PAGES; page++) {
       onProgress(`Reading publications ${cstart + 1} to ${cstart + 100}`);
       let html = null;
       // Each page gets five tries with a longer wait each time: a relay that fails once
@@ -255,9 +258,14 @@
         break;
       }
       const parsed = parseProfileHtml(html);
+      // A relay that ignores the page number sends the first page again: stop there.
+      const fresh = parsed.papers.filter((p) => !seen.has(entryKey(p)));
+      if (page > 0 && parsed.papers.length && !fresh.length) { merged.partial = true; break; }
+      for (const p of parsed.papers) seen.add(entryKey(p));
       if (!merged) merged = parsed;
       else merged.papers = merged.papers.concat(parsed.papers);
       if (parsed.papers.length < 100) break; // last page
+      if (page === MAX_PAGES - 1) merged.partial = true;
       cstart += 100;
     }
     if (!merged || !merged.papers.length) throw new Error('No publications were found for that profile.');

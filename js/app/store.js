@@ -146,16 +146,75 @@
     }
   }
 
+  const isObject = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+  const strings = (list) => (Array.isArray(list) ? list : []).filter((x) => typeof x === 'string' && x.trim());
+
+  /** Author entries as objects with a name; their lists of institutions and countries as lists. */
+  function cleanAuthors(list) {
+    return (Array.isArray(list) ? list : [])
+      .map((a) => (typeof a === 'string' ? { name: a } : a))
+      .filter((a) => isObject(a) && typeof a.name === 'string' && a.name.trim())
+      .map((a) => {
+        for (const k of ['institutions', 'countries', 'institutionCountries']) if (a[k] != null && !Array.isArray(a[k])) delete a[k];
+        return a;
+      });
+  }
+
+  /** One paper of a saved project in the shape the app expects, or null when it is no paper. */
+  function cleanPaper(p, ids) {
+    if (!isObject(p)) return null;
+    p.id = p.id == null || p.id === '' || ids.has(String(p.id)) ? uid('paper') : String(p.id);
+    ids.add(p.id);
+    p.title = p.title == null ? '' : String(p.title);
+    p.include = p.include !== false;
+    p.authors = cleanAuthors(p.authors);
+    // A tentative match waits for the user's confirmation (see Util.ready).
+    if (!p.authors.length || p.resolveStatus === 'ambiguous') p.authorsVerified = false;
+    const year = parseInt(p.year, 10);
+    p.year = year > 1000 && year < 3000 ? year : null;
+    p.candidates = (Array.isArray(p.candidates) ? p.candidates : []).filter(isObject);
+    p.versions = (Array.isArray(p.versions) ? p.versions : []).filter(isObject);
+    if (p.topic !== undefined && !(isObject(p.topic) && typeof p.topic.topic === 'string')) p.topic = null;
+    if (p.keywords !== undefined) p.keywords = strings(p.keywords);
+    if (p.refs !== undefined) p.refs = strings(p.refs);
+    if (typeof p.resolveStatus !== 'string') p.resolveStatus = 'pending';
+    return p;
+  }
+
+  /** A saved project in the shape the app expects, whatever an older version or a hand-edited file holds. */
   function normalizeProject(p) {
     const base = blankProject();
-    const out = Object.assign(base, p || {});
-    out.meta = Object.assign(base.meta, (p && p.meta) || {});
-    if (!Array.isArray(out.meta.authorNameVariants)) out.meta.authorNameVariants = [];
-    if (!Array.isArray(out.papers)) out.papers = [];
-    if (!Array.isArray(out.aliases)) out.aliases = [];
-    if (!Array.isArray(out.ignoredCoauthors)) out.ignoredCoauthors = [];
-    if (!Array.isArray(out.manualLog)) out.manualLog = [];
+    const out = Object.assign(base, isObject(p) ? p : {});
+    out.meta = Object.assign(base.meta, (p && isObject(p.meta)) ? p.meta : {});
+    out.meta.authorNameVariants = strings(out.meta.authorNameVariants);
+    out.meta.authorConfirmedName = typeof out.meta.authorConfirmedName === 'string' ? out.meta.authorConfirmedName : '';
+    const ids = new Set();
+    out.papers = (Array.isArray(out.papers) ? out.papers : []).map((x) => cleanPaper(x, ids)).filter(Boolean);
+    out.aliases = (Array.isArray(out.aliases) ? out.aliases : []).filter(isObject)
+      .map((g) => ({ ...g, id: g.id ? String(g.id) : uid('alias'), names: strings(g.names) }));
+    out.ignoredCoauthors = strings(out.ignoredCoauthors);
+    out.manualLog = (Array.isArray(out.manualLog) ? out.manualLog : []).filter(isObject);
+    if (!isObject(out.analysis)) out.analysis = null;
+    if (!isObject(out.impact)) out.impact = null;
     return out;
+  }
+
+  /** A saved analysis needs its citation list; records that are no objects are left out. */
+  function cleanAnalysis(p) {
+    const a = p.analysis;
+    if (!a) return p;
+    if (!Array.isArray(a.citations)) { p.analysis = null; return p; }
+    a.citations = a.citations.filter((c) => isObject(c) && c.citedPaperId != null);
+    for (const c of a.citations) {
+      c.citingAuthors = strings(c.citingAuthors);
+      c.citingAuthorObjs = cleanAuthors(c.citingAuthorObjs);
+      for (const k of ['sharedAuthors', 'sharedBeyond', 'contexts', 'intents', 'issn', 'citingAuthorsRest']) if (c[k] != null && !Array.isArray(c[k])) delete c[k];
+    }
+    if (!isObject(a.stopped)) delete a.stopped;
+    for (const k of ['fetchFailed', 'incomplete', 'donePaperIds', 'skipped', 'perPaper']) if (a[k] != null && !Array.isArray(a[k])) delete a[k];
+    // Without its summary the analysis is counted again from the records (see App.init).
+    if (!isObject(a.summary) || !Array.isArray(a.summary.perPaper)) a.summary = null;
+    return p;
   }
 
   /** Load the last session: IndexedDB first, then the older localStorage copy. */
@@ -169,7 +228,7 @@
           if (Array.isArray(cites)) project.analysis.citations = cites;
           else project.analysis = null;
         }
-        rehydrate(project);
+        rehydrate(cleanAnalysis(project));
         return true;
       }
     } catch (e) { /* fall through to localStorage */ }
@@ -177,8 +236,7 @@
       const raw = localStorage.getItem(LS_KEY);
       if (raw) {
         project = normalizeProject(JSON.parse(raw));
-        if (project.analysis && !Array.isArray(project.analysis.citations)) project.analysis = null;
-        rehydrate(project);
+        rehydrate(cleanAnalysis(project));
         citationsDirty = true;
         return true;
       }
@@ -215,10 +273,22 @@
 
   async function loadFromFile(file) {
     const text = await file.text();
-    const p = JSON.parse(text);
-    if (!p || !p.meta || !Array.isArray(p.papers)) throw new Error('Not a valid project file.');
-    project = rehydrate(normalizeProject(p));
+    let p;
+    try { p = JSON.parse(text); } catch (e) { throw new Error('This file is not a project file: it is no valid JSON.'); }
+    if (!isObject(p) || !isObject(p.meta) || !Array.isArray(p.papers)) {
+      throw new Error('This is not a project file of this tool. Choose a file saved with “Save project”.');
+    }
+    project = rehydrate(cleanAnalysis(normalizeProject(p)));
     impactIndex = null; // metrics index must be re-uploaded (not serialized)
+    citationsDirty = true;
+    autosave();
+    return project;
+  }
+
+  /** Replace the project with a parsed project object (the sample report). Nothing is fetched. */
+  function loadProject(p) {
+    project = rehydrate(cleanAnalysis(normalizeProject(p)));
+    impactIndex = null;
     citationsDirty = true;
     autosave();
     return project;
@@ -226,6 +296,6 @@
 
   window.Store = {
     get, set, getImpactIndex, setImpactIndex, log, autosave, markCitationsDirty, flush, restore, reset,
-    saveToFile, loadFromFile, blankProject, fileParts, rehydrate,
+    saveToFile, loadFromFile, loadProject, blankProject, fileParts, rehydrate,
   };
 })();

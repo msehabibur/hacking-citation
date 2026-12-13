@@ -29,7 +29,7 @@ const EXTRA_FOLD = {
 
 /** Strip accents/diacritics, fold non-decomposing Latin characters, and lowercase. */
 function foldAccents(s) {
-  return (s || '')
+  return String(s == null ? '' : s)
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
@@ -95,7 +95,13 @@ function parseName(raw) {
   const letters = display.replace(/[^A-Za-z]/g, '');
   const wholeAllCaps = letters.length > 1 && letters === letters.toUpperCase();
   const flatCheck = cleanTokens(display).join(' ');
-  if (!flatCheck || JUNK_AUTHORS.has(flatCheck)) {
+  if (!flatCheck) {
+    // A name in a script the tokenizer does not read (Chinese, Cyrillic, Arabic, ...):
+    // the whole name is the key, so two identical spellings are the same person.
+    const whole = display.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    return { last: /\p{L}/u.test(whole) ? whole : '', given: [], initials: [], display };
+  }
+  if (JUNK_AUTHORS.has(flatCheck)) {
     return { last: '', given: [], initials: [], display };
   }
 
@@ -258,12 +264,10 @@ class NameMatcher {
   /** @param {Array<{id:string, names:string[]}>} aliasGroups */
   constructor(aliasGroups = []) {
     this.groups = [];
-    for (const g of aliasGroups) {
-      this.groups.push({
-        id: g.id,
-        parsed: (g.names || []).map(parseName).filter((p) => p.last),
-        names: g.names || [],
-      });
+    for (const g of (aliasGroups || [])) {
+      if (!g || !Array.isArray(g.names)) continue;
+      const names = g.names.filter((n) => typeof n === 'string' && n.trim());
+      this.groups.push({ id: g.id, parsed: names.map(parseName).filter((p) => p.last), names });
     }
     // The same names come up thousands of times in one analysis, so each raw
     // string is parsed and looked up in the alias groups only once.

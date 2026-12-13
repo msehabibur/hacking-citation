@@ -11,6 +11,15 @@
 (function () {
   const BIG_TEAM = 30;      // above this many authors a paper adds no coauthor-to-coauthor links
   const GRAPH_NODES = 40;   // coauthors drawn in the network
+  const KEYWORD_NODES = 24; // keywords drawn in the keyword map
+  const PAPER_NODES = 40;   // papers drawn in the paper graph
+  const PAPER_LINKS = 80;   // links drawn in the paper graph
+
+  /** The bare OpenAlex work id of an id or its URL. */
+  function workId(id) {
+    const m = String(id || '').match(/W\d+$/i);
+    return m ? m[0].toUpperCase() : null;
+  }
 
   /** The bare OpenAlex author id of an id or its URL. */
   function bareId(id) {
@@ -18,8 +27,12 @@
     return m ? m[0].toUpperCase() : null;
   }
 
+  /** A paper of the report: ticked, no repeated entry, and no tentative match (its OpenAlex record may be another paper). */
+  const shown = (p) => window.Util.counted(p) && p.resolveStatus !== 'ambiguous';
+
   function includedPapers(project) {
-    return (project.papers || []).filter((p) => window.Util.counted(p) && (p.authors || []).length);
+    // A tentative match is left out until it is confirmed: its author list may belong to another paper.
+    return (project.papers || []).filter((p) => window.Util.counted(p) && p.resolveStatus !== 'ambiguous' && (p.authors || []).length);
   }
 
   /** A test for "this author is the profile owner", by name form. */
@@ -259,19 +272,309 @@
   function ranked(map) { return [...map.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)); }
 
   /**
-   * Research areas of the papers, from the topic OpenAlex assigns to each one.
-   * @returns {{fields, subfields, topics, tagged:number, untagged:number}}
+   * The citations of each counted paper. After an analysis these are the citing
+   * papers it found, with the independent ones. Before it they are the counts
+   * of the imported profile; the entries of one paper are added up.
+   * @returns {{of: Map<string,{total:number, independent:number|null}>, source:'analysis'|'profile'}}
+   */
+  function citationCounts(project) {
+    const of = new Map();
+    const a = project.analysis;
+    const rows = a && (Array.isArray(a.perPaper) ? a.perPaper : (a.summary && a.summary.perPaper));
+    if (Array.isArray(rows) && rows.length) {
+      for (const r of rows) if (r && r.paperId) of.set(r.paperId, { total: r.total || 0, independent: r.independent || 0 });
+      return { of, source: 'analysis' };
+    }
+    const num = (p) => (typeof p.scholarCitedBy === 'number' ? p.scholarCitedBy : (typeof p.oaCitedBy === 'number' ? p.oaCitedBy : 0));
+    for (const p of (project.papers || [])) {
+      if (!p || !p.include) continue;
+      const id = p.duplicateOf || p.id;
+      const x = of.get(id) || { total: 0, independent: null };
+      x.total += num(p);
+      of.set(id, x);
+    }
+    return { of, source: 'profile' };
+  }
+
+  /** Add one paper to the row of an area or a keyword. */
+  function addTo(map, name, c, paperId) {
+    if (!name) return null;
+    const key = String(name).toLowerCase();
+    let row = map.get(key);
+    if (!row) { row = { key, name, count: 0, citations: 0, independent: null, paperIds: [] }; map.set(key, row); }
+    row.count++;
+    row.citations += c.total;
+    // Independent citations are known after the analysis only.
+    if (c.independent != null) row.independent = (row.independent || 0) + c.independent;
+    row.paperIds.push(paperId);
+    return row;
+  }
+  function rows(map) {
+    return [...map.values()].map((r) => ({ ...r, perPaper: r.count ? Math.round(10 * r.citations / r.count) / 10 : 0 }))
+      .sort((a, b) => b.count - a.count || b.citations - a.citations || a.name.localeCompare(b.name));
+  }
+
+  /**
+   * Research areas of the papers, from the topic OpenAlex assigns to each one,
+   * with the papers and the citations of each area.
+   * @returns {{fields, subfields, topics, tagged:number, untagged:number, source}}
    */
   function areas(project) {
     const fields = new Map(), subfields = new Map(), topics = new Map();
+    const cites = citationCounts(project);
     let tagged = 0, untagged = 0;
     for (const p of (project.papers || [])) {
-      if (!window.Util.counted(p)) continue;
-      if (!p.topic) { untagged++; continue; }
+      if (!shown(p)) continue;
+      if (!p.topic || !p.topic.topic) { untagged++; continue; }
       tagged++;
-      tally(fields, p.topic.field); tally(subfields, p.topic.subfield); tally(topics, p.topic.topic);
+      const c = cites.of.get(p.id) || { total: 0, independent: null };
+      addTo(fields, p.topic.field, c, p.id); addTo(subfields, p.topic.subfield, c, p.id); addTo(topics, p.topic.topic, c, p.id);
     }
-    return { fields: ranked(fields), subfields: ranked(subfields), topics: ranked(topics), tagged, untagged };
+    return { fields: rows(fields), subfields: rows(subfields), topics: rows(topics), tagged, untagged, source: cites.source };
+  }
+
+  /**
+   * The keywords of the papers with their papers and citations, and how often
+   * two keywords are on the same paper. A paper with several keywords counts
+   * for each of them, so the rows do not add up to the profile total.
+   * @returns {{rows, pairs:Map<string,number>, tagged, untagged, pending, source}}
+   */
+  function keywords(project) {
+    const map = new Map(), pairs = new Map();
+    const cites = citationCounts(project);
+    let tagged = 0, untagged = 0, pending = 0;
+    for (const p of (project.papers || [])) {
+      if (!shown(p)) continue;
+      if (!Array.isArray(p.keywords)) { if (p.openalexId && p.keywords === undefined) pending++; else untagged++; continue; }
+      const names = [...new Map(p.keywords.filter((k) => typeof k === 'string' && k.trim()).map((k) => [k.trim().toLowerCase(), k.trim()])).values()];
+      if (!names.length) { untagged++; continue; }
+      tagged++;
+      const c = cites.of.get(p.id) || { total: 0, independent: null };
+      const keys = names.map((name) => addTo(map, name, c, p.id).key).sort();
+      for (let i = 0; i < keys.length; i++) for (let j = i + 1; j < keys.length; j++) {
+        const k = keys[i] + '\u0001' + keys[j];
+        pairs.set(k, (pairs.get(k) || 0) + 1);
+      }
+    }
+    return { rows: rows(map), pairs, tagged, untagged, pending, source: cites.source };
+  }
+
+  /**
+   * Keep the links worth drawing: the strongest two of every node first, then
+   * the strongest of the rest, up to `cap`.
+   */
+  function strongest(links, cap) {
+    const order = links.slice().sort((a, b) => b.strength - a.strength || b.weight - a.weight);
+    const perNode = new Map();
+    const keep = new Set();
+    for (const l of order) {
+      const a = perNode.get(l.source) || 0, b = perNode.get(l.target) || 0;
+      if (a >= 2 && b >= 2) continue;
+      keep.add(l); perNode.set(l.source, a + 1); perNode.set(l.target, b + 1);
+    }
+    for (const l of order) { if (keep.size >= cap) break; keep.add(l); }
+    return order.filter((l) => keep.has(l));
+  }
+
+  /**
+   * The keyword map: the keywords with the most papers and those with the most
+   * citations, and a link between two keywords that are on the same papers.
+   */
+  function keywordGraph(kw, maxNodes = KEYWORD_NODES) {
+    const by = (f) => kw.rows.slice().sort((a, b) => f(b) - f(a) || a.name.localeCompare(b.name));
+    const byPapers = by((r) => r.count), byCites = by((r) => r.citations);
+    const pick = new Map();
+    for (let i = 0; i < kw.rows.length && pick.size < maxNodes; i++) {
+      for (const r of [byPapers[i], byCites[i]]) if (pick.size < maxNodes) pick.set(r.key, r);
+    }
+    const nodes = [...pick.values()].sort((a, b) => b.count - a.count || b.citations - a.citations || a.name.localeCompare(b.name));
+    const index = new Map(nodes.map((n, i) => [n.key, i]));
+    let links = [];
+    for (const [k, weight] of kw.pairs) {
+      const [a, b] = k.split('\u0001');
+      if (!index.has(a) || !index.has(b)) continue;
+      const i = index.get(a), j = index.get(b);
+      links.push({ source: i, target: j, weight, strength: weight / Math.sqrt(nodes[i].count * nodes[j].count) });
+    }
+    // Two keywords on one paper only say little; they are drawn when nothing stronger exists.
+    const twice = links.filter((l) => l.weight >= 2);
+    if (twice.length >= nodes.length / 2) links = twice;
+    return { nodes, links: strongest(links, Math.round(nodes.length * 1.6)) };
+  }
+
+  /**
+   * How the papers of the profile connect. Three kinds of link:
+   *   cocited: two papers that the same citing paper cites (needs the analysis);
+   *   direct:  one paper of the profile cites another;
+   *   coupled: two papers with shared references.
+   * The papers with the most citations are drawn.
+   * @returns {{nodes, links, mode, modes, total}} `modes` says which kinds have data
+   */
+  function paperGraph(project, mode, maxNodes = PAPER_NODES) {
+    const { normTitle } = window.Util;
+    const cites = citationCounts(project);
+    const all = (project.papers || []).filter(shown).map((p) => {
+      const c = cites.of.get(p.id) || { total: 0, independent: null };
+      return { id: p.id, title: p.canonicalTitle || p.title || '', year: p.year || null, field: (p.topic && p.topic.field) || null,
+        citations: c.total, independent: c.independent, paper: p };
+    }).sort((a, b) => b.citations - a.citations || (b.year || 0) - (a.year || 0) || a.title.localeCompare(b.title));
+    const chosen = all.slice(0, maxNodes);
+    const index = new Map(chosen.map((n, i) => [n.id, i]));
+    const refs = chosen.map((n) => new Set(Array.isArray(n.paper.refs) ? n.paper.refs : []));
+    const records = Array.isArray(project.analysis && project.analysis.citations) ? project.analysis.citations : [];
+    const modes = { cocited: records.length > 0, direct: refs.some((r) => r.size), coupled: refs.filter((r) => r.size).length > 1 };
+    if (!modes[mode]) mode = ['cocited', 'coupled', 'direct'].find((m) => modes[m]) || null;
+
+    let links = [];
+    if (mode === 'cocited') {
+      const groups = new Map();   // citing paper -> the drawn papers it cites
+      for (const c of records) {
+        const i = index.get(c.citedPaperId);
+        if (i === undefined) continue;
+        const key = c.doi ? 'doi:' + String(c.doi).toLowerCase() : (c.sourceUrl || `${normTitle(c.citingTitle)}:${c.year || ''}`);
+        const set = groups.get(key);
+        if (set) set.add(i); else groups.set(key, new Set([i]));
+      }
+      const citers = new Array(chosen.length).fill(0);
+      const weights = new Map();
+      for (const set of groups.values()) {
+        const list = [...set].sort((a, b) => a - b);
+        for (const i of list) citers[i]++;
+        for (let a = 0; a < list.length; a++) for (let b = a + 1; b < list.length; b++) {
+          const k = list[a] * 1000 + list[b];
+          weights.set(k, (weights.get(k) || 0) + 1);
+        }
+      }
+      for (const [k, weight] of weights) {
+        const i = Math.floor(k / 1000), j = k % 1000;
+        links.push({ source: i, target: j, weight, strength: weight / Math.sqrt(citers[i] * citers[j]) });
+      }
+      const twice = links.filter((l) => l.weight >= 2);
+      if (twice.length >= chosen.length / 2) links = twice;
+      links = strongest(links, Math.min(PAPER_LINKS, Math.round(chosen.length * 1.6)));
+    } else if (mode === 'direct') {
+      const own = new Map();   // OpenAlex record -> the drawn paper it belongs to
+      chosen.forEach((n, i) => {
+        for (const id of [n.paper.openalexId, ...(n.paper.versions || []).map((v) => v && v.openalexId)]) {
+          const k = workId(id);
+          if (k && !own.has(k)) own.set(k, i);
+        }
+      });
+      const seen = new Set();
+      refs.forEach((set, i) => {
+        for (const r of set) {
+          const j = own.get(r);
+          if (j === undefined || j === i || seen.has(i * 1000 + j)) continue;
+          seen.add(i * 1000 + j);
+          links.push({ source: i, target: j, weight: 1, strength: 1, directed: true });   // i cites j
+        }
+      });
+    } else if (mode === 'coupled') {
+      for (let i = 0; i < chosen.length; i++) for (let j = i + 1; j < chosen.length; j++) {
+        if (!refs[i].size || !refs[j].size) continue;
+        const [s, l] = refs[i].size <= refs[j].size ? [refs[i], refs[j]] : [refs[j], refs[i]];
+        let shared = 0;
+        for (const r of s) if (l.has(r)) shared++;
+        if (shared >= 2) links.push({ source: i, target: j, weight: shared, strength: shared / Math.sqrt(refs[i].size * refs[j].size) });
+      }
+      links = strongest(links, Math.min(PAPER_LINKS, Math.round(chosen.length * 1.6)));
+    }
+    const linked = new Array(chosen.length).fill(0);
+    for (const l of links) { linked[l.source]++; linked[l.target]++; }
+    return {
+      nodes: chosen.map(({ paper, ...n }, i) => ({ ...n, links: linked[i] })),
+      links, mode, modes, total: all.length, source: cites.source,
+    };
+  }
+
+  /**
+   * Place the nodes of a graph with no centre (Fruchterman and Reingold, 1991):
+   * every two nodes push apart, links pull, and the picture is stretched to the
+   * drawing area. Then boxes that still overlap are moved apart, so the labels
+   * under the nodes can be read. `sizes` are the node radii and `labels` the
+   * label widths. The start positions are fixed, so the same data always gives
+   * the same picture.
+   * @returns {Array<{x:number, y:number}>}
+   */
+  function layoutFree(count, links, width, height, sizes = [], labels = []) {
+    if (!count) return [];
+    const S = height, wide = width / height;
+    const k = 0.9 * Math.sqrt(S * S / count);
+    const pos = Array.from({ length: count }, (_, i) => {
+      const ang = i * 2.399963;
+      const r = S * 0.42 * Math.sqrt((i + 0.5) / count);
+      return { x: S / 2 + r * Math.cos(ang), y: S / 2 + r * Math.sin(ang) };
+    });
+    links = (links || []).filter((l) => l && l.source >= 0 && l.source < count && l.target >= 0 && l.target < count && l.source !== l.target);
+    const str = (l) => (Number.isFinite(l.strength) ? l.strength : 1);
+    const top = Math.max(1e-9, ...links.map(str));
+    const degree = new Array(count).fill(0);
+    for (const l of links) { degree[l.source]++; degree[l.target]++; }
+    const STEPS = 300;
+    // The pull to the middle. With this strength, nodes that have no link settle
+    // about as far from each other as two linked nodes.
+    const PULL = 2;
+    for (let step = 0; step < STEPS; step++) {
+      const heat = (S / 8) * (1 - step / STEPS);
+      const fx = new Array(count).fill(0), fy = new Array(count).fill(0);
+      for (let i = 0; i < count; i++) for (let j = i + 1; j < count; j++) {
+        const dx = pos[i].x - pos[j].x, dy = pos[i].y - pos[j].y;
+        const d = Math.max(Math.sqrt(dx * dx + dy * dy), 0.5);
+        const f = (k * k) / d;
+        fx[i] += (dx / d) * f; fy[i] += (dy / d) * f; fx[j] -= (dx / d) * f; fy[j] -= (dy / d) * f;
+      }
+      for (const l of links) {
+        const a = pos[l.source], b = pos[l.target];
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const d = Math.sqrt(dx * dx + dy * dy) || 0.5;
+        // A node with many links is not pulled into the middle by all of them at once.
+        const f = (d * d / k) * (0.3 + 0.7 * str(l) / top) / Math.sqrt(Math.max(degree[l.source], degree[l.target]));
+        fx[l.source] += (dx / d) * f; fy[l.source] += (dy / d) * f;
+        fx[l.target] -= (dx / d) * f; fy[l.target] -= (dy / d) * f;
+      }
+      for (let i = 0; i < count; i++) {
+        fx[i] += (S / 2 - pos[i].x) * PULL; fy[i] += (S / 2 - pos[i].y) * PULL;
+        const f = Math.sqrt(fx[i] * fx[i] + fy[i] * fy[i]) || 1;
+        const move = Math.min(f, heat);
+        // No walls: the pull to the middle holds the cloud together, so loose nodes
+        // settle around it and do not line up along an edge.
+        pos[i].x += (fx[i] / f) * move;
+        pos[i].y += (fy[i] / f) * move;
+      }
+    }
+    // Fill the drawing area: the cloud of nodes is scaled to it, with room for the labels.
+    const xs = pos.map((p) => p.x), ys = pos.map((p) => p.y);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const half = (i) => Math.max(sizes[i] || 8, (Number(labels[i]) || 0) / 2) + 6;
+    const padX = Math.min(width * 0.2, Math.max(...pos.map((_, i) => half(i))));
+    const top0 = 30, bottom = 36;
+    for (const p of pos) {
+      p.x = x1 > x0 ? padX + (p.x - x0) / (x1 - x0) * (width - 2 * padX) : width / 2;
+      p.y = y1 > y0 ? top0 + (p.y - y0) / (y1 - y0) * (height - top0 - bottom) : height / 2;
+    }
+    // A node and the label under it are one box. Two boxes that overlap move apart
+    // along the direction in which they overlap less.
+    const box = (i) => ({ w: half(i), up: (sizes[i] || 8) + 3, down: (sizes[i] || 8) + (labels[i] ? 22 : 3) });
+    for (let pass = 0; pass < 120; pass++) {
+      let moved = false;
+      for (let i = 0; i < count; i++) for (let j = i + 1; j < count; j++) {
+        const a = box(i), b = box(j);
+        const ox = a.w + b.w - Math.abs(pos[i].x - pos[j].x);
+        const upper = pos[i].y <= pos[j].y ? i : j, lower = upper === i ? j : i;
+        const oy = box(upper).down + box(lower).up - (pos[lower].y - pos[upper].y);
+        if (ox <= 0 || oy <= 0) continue;
+        moved = true;
+        if (oy < ox * 0.6) { pos[upper].y -= oy / 2; pos[lower].y += oy / 2; }
+        else { const left = pos[i].x <= pos[j].x ? i : j, right = left === i ? j : i; pos[left].x -= ox / 2; pos[right].x += ox / 2; }
+      }
+      for (let i = 0; i < count; i++) {
+        const b = box(i);
+        pos[i].x = Math.min(width - b.w, Math.max(b.w, pos[i].x));
+        pos[i].y = Math.min(height - b.down, Math.max(b.up, pos[i].y));
+      }
+      if (!moved) break;
+    }
+    return pos;
   }
 
   /**
@@ -367,27 +670,37 @@
       institutions: ranked(institutions),
       countries: ranked(countries),
       areas: areas(project),
+      keywords: keywords(project),
       graph: network(project, people),
     };
   }
 
+  /** The papers whose keywords, research area or reference list have not been read yet. */
+  function missingExtras(project) {
+    return (project.papers || []).filter((p) => window.Util.counted(p) && p.resolveStatus !== 'ambiguous' && workId(p.openalexId)
+      && (p.keywords === undefined || p.refs === undefined || p.topic === undefined));
+  }
+
   /**
-   * Read the topic of every matched paper that has none yet. These are
+   * Read the keywords, the research area and the reference list of every matched
+   * paper that has none yet, the most cited papers first. These are
    * single-record lookups, which OpenAlex serves free of charge.
-   * @returns {Promise<number>} how many papers got a topic
+   * @returns {Promise<number>} how many papers were read
    */
-  async function fillTopics(project, onProgress) {
-    const todo = (project.papers || []).filter((p) => p.include && p.openalexId && p.topic === undefined);
+  async function fillExtras(project, onProgress) {
+    const todo = missingExtras(project).sort((a, b) => (b.scholarCitedBy || 0) - (a.scholarCitedBy || 0));
     let filled = 0;
     await window.Util.mapLimit(todo, async (p) => {
       try {
-        const w = await window.OpenAlex.getById(p.openalexId);
-        p.topic = (w && w.topic) || null;
-        if (p.topic) filled++;
-      } catch (e) { /* left without a topic; the next visit asks again */ }
-    }, { concurrency: 4, onProgress });
+        const x = await window.OpenAlex.getExtras(p.openalexId);
+        p.keywords = (x && x.keywords) || [];
+        p.refs = (x && x.refs) || [];
+        if (!p.topic) p.topic = (x && x.topic) || null;
+        filled++;
+      } catch (e) { /* left as it is; the next visit asks again */ }
+    }, { concurrency: 5, onProgress });
     return filled;
   }
 
-  window.Profile = { build, coauthors, areas, network, layout, fillTopics };
+  window.Profile = { build, coauthors, areas, keywords, keywordGraph, paperGraph, citationCounts, network, layout, layoutFree, missingExtras, fillExtras };
 })();
