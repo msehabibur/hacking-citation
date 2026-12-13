@@ -5,7 +5,14 @@ type: software
 authors:
   - family-names: Rahman
     given-names: Md Habibur
-version: 1.6.2
+version: 1.6.3
 license: MIT
 repository-code: "https://github.com/msehabibur/hacking-citation"
 url: "https://msehabibur.github.io/hacking-citation/"
+keywords:
+  - independent citations
+  - self-citation
+  - Google Scholar
+  - OpenAlex
+  - Crossref
+  - bibliometrics

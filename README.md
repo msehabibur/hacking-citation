@@ -1,6 +1,6 @@
 # Independent Citation Report
 
-**Count the citations of a Google Scholar profile that share no author with the cited paper.**
+**An independent citation calculator for Google Scholar: count the citations of a profile that share no author with the cited paper, with self-citations and coauthor citations left out.**
 
 [![tests](https://github.com/msehabibur/hacking-citation/actions/workflows/tests.yml/badge.svg)](https://github.com/msehabibur/hacking-citation/actions/workflows/tests.yml)
 [![license](https://img.shields.io/badge/license-MIT-0891B2)](LICENSE)
@@ -91,6 +91,7 @@ Before the analysis the citations are the counts of the imported profile. After 
 
 ```
 index.html            the page
+404.html, sitemap.xml  page for unknown addresses, list of pages for search engines
 css/styles.css        styles
 js/core/              util.js (requests, budget, helpers), names.js (name matching)
 js/sources/           scholar.js, openalex.js, crossref.js, semanticscholar.js

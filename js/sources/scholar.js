@@ -252,7 +252,7 @@
       if (!html) {
         if (page === 0) {
           const err = new Error('Google Scholar does not let a website read a profile from its link, and answered with a robot check. ' +
-            'Use the Scholar button below: it reads the profile in your own Scholar tab and works every time.');
+            'Use the Scholar button below: it reads the profile in your own Scholar tab, where Google answers.');
           err.__blocked = true;
           throw err;
         }
