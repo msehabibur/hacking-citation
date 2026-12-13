@@ -9,12 +9,25 @@
   const AUTO_ACCEPT = 0.72;   // similarity at/above this => auto-resolved
   const AMBIGUOUS_MIN = 0.45; // between this and AUTO_ACCEPT => needs review
 
+  function scholarAuthorOverlap(scholarAuthors, candAuthors) {
+    if (!scholarAuthors || !candAuthors || !candAuthors.length || !window.Names) return false;
+    const rawList = String(scholarAuthors).split(',').map((s) => s.trim()).filter((s) => s && s !== '...');
+    const candNames = candAuthors.map((a) => a.name).filter(Boolean);
+    if (!rawList.length || !candNames.length) return false;
+    const matcher = new window.Names.NameMatcher([]);
+    return rawList.some((r) => candNames.some((c) => matcher.same(r, c)));
+  }
+
   function scoreCandidate(paper, cand) {
     let s = titleSimilarity(paper.title, cand.title);
     if (paper.year && cand.year) {
       const dy = Math.abs(paper.year - cand.year);
       if (dy === 0) s += 0.05;
       else if (dy > 2) s -= 0.15;
+    }
+    // Small tie-breaker when a Scholar snippet author overlaps the candidate's author list.
+    if (s >= 0.35 && scholarAuthorOverlap(paper.scholarAuthors, cand.authors)) {
+      s += 0.06;
     }
     return Math.max(0, Math.min(1, s));
   }
@@ -45,6 +58,7 @@
         if (!w || !(w.authors || []).length) {
           const c = await window.Crossref.getByDoi(paper.doi);
           if (c && c.authors.length) {
+            if (w && w.openalexId) c.openalexId = w.openalexId;
             applyCanonical(paper, c, 'Crossref');
             paper.resolveStatus = 'resolved';
             return paper;
@@ -58,24 +72,25 @@
       }
 
       // 2. Title search on OpenAlex (never let a query error abort the resolve).
-      let candidates = [];
-      let src = 'OpenAlex';
-      try { candidates = await window.OpenAlex.searchByTitle(paper.title, paper.year, 8); }
-      catch (e) { candidates = []; }
+      let oaCandidates = [];
+      try { oaCandidates = await window.OpenAlex.searchByTitle(paper.title, paper.year, 8); }
+      catch (e) { oaCandidates = []; }
       // Retry once without the year constraint if nothing came back.
-      if (!candidates.length) {
-        try { candidates = await window.OpenAlex.searchByTitle(paper.title, null, 8); } catch (e) { /* fall through */ }
+      if (!oaCandidates.length) {
+        try { oaCandidates = await window.OpenAlex.searchByTitle(paper.title, null, 8); } catch (e) { /* fall through */ }
       }
 
-      // 3. Fallback to Crossref search if OpenAlex found nothing.
-      if (!candidates.length) {
-        try { candidates = await window.Crossref.searchByTitle(paper.title, 6); src = 'Crossref'; }
-        catch (e) { candidates = []; }
-      }
+      let scored = oaCandidates.map((c) => ({ work: c, score: scoreCandidate(paper, c), src: 'OpenAlex' }));
+      scored.sort((a, b) => b.score - a.score);
 
-      const scored = candidates
-        .map((c) => ({ work: c, score: scoreCandidate(paper, c) }))
-        .sort((a, b) => b.score - a.score);
+      // 3. Fallback to Crossref if OpenAlex found nothing OR only weak matches.
+      if (!scored.length || scored[0].score < AUTO_ACCEPT) {
+        try {
+          const crCandidates = await window.Crossref.searchByTitle(paper.title, 6);
+          const crScored = crCandidates.map((c) => ({ work: c, score: scoreCandidate(paper, c), src: 'Crossref' }));
+          scored = scored.concat(crScored).sort((a, b) => b.score - a.score);
+        } catch (e) { /* keep OpenAlex candidates */ }
+      }
 
       paper.candidates = scored.slice(0, 6).map((s) => ({
         openalexId: s.work.openalexId,
@@ -85,16 +100,16 @@
         venue: s.work.venue,
         authors: s.work.authors,
         score: Math.round(s.score * 100) / 100,
-        source: src,
+        source: s.src,
         __work: s.work,
       }));
 
       if (scored.length && scored[0].score >= AUTO_ACCEPT) {
-        applyCanonical(paper, scored[0].work, src);
+        applyCanonical(paper, scored[0].work, scored[0].src);
         paper.resolveStatus = paper.authorsVerified ? 'resolved' : 'unresolved';
       } else if (scored.length && scored[0].score >= AMBIGUOUS_MIN) {
         // Tentatively apply best but flag for review.
-        applyCanonical(paper, scored[0].work, src);
+        applyCanonical(paper, scored[0].work, scored[0].src);
         paper.resolveStatus = 'ambiguous';
       } else {
         paper.resolveStatus = 'unresolved';
@@ -147,11 +162,14 @@
 
   /** Apply a user-chosen candidate to a paper. */
   function chooseCandidate(paper, candidate) {
+    const oaUrl = candidate.openalexId
+      ? (/^https?:\/\//i.test(candidate.openalexId) ? candidate.openalexId : `https://openalex.org/${candidate.openalexId}`)
+      : null;
     const work = candidate.__work || {
-      openalexId: candidate.openalexId, doi: candidate.doi, title: candidate.title,
+      openalexId: oaUrl, doi: candidate.doi, title: candidate.title,
       year: candidate.year, venue: candidate.venue, authors: candidate.authors || [],
       issn_l: null, issn: [], publisher: null, type: null,
-      sourceUrl: candidate.openalexId ? candidate.openalexId : (candidate.doi ? `https://doi.org/${candidate.doi}` : null),
+      sourceUrl: oaUrl || (candidate.doi ? `https://doi.org/${candidate.doi}` : null),
     };
     applyCanonical(paper, work, candidate.source || 'OpenAlex');
     paper.resolveStatus = paper.authorsVerified ? 'resolved' : 'unresolved';

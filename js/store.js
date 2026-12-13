@@ -61,10 +61,22 @@
     }
   }
 
+  function normalizeProject(p) {
+    const base = blankProject();
+    const out = Object.assign(base, p || {});
+    out.meta = Object.assign(base.meta, (p && p.meta) || {});
+    if (!Array.isArray(out.meta.authorNameVariants)) out.meta.authorNameVariants = [];
+    if (!Array.isArray(out.papers)) out.papers = [];
+    if (!Array.isArray(out.aliases)) out.aliases = [];
+    if (!Array.isArray(out.ignoredCoauthors)) out.ignoredCoauthors = [];
+    if (!Array.isArray(out.manualLog)) out.manualLog = [];
+    return out;
+  }
+
   function restore() {
     try {
       const raw = localStorage.getItem(LS_KEY);
-      if (raw) { project = JSON.parse(raw); return true; }
+      if (raw) { project = normalizeProject(JSON.parse(raw)); return true; }
     } catch (e) { /* ignore */ }
     return false;
   }
@@ -85,7 +97,7 @@
     const text = await file.text();
     const p = JSON.parse(text);
     if (!p || !p.meta || !Array.isArray(p.papers)) throw new Error('Not a valid project file.');
-    project = p;
+    project = normalizeProject(p);
     impactIndex = null; // metrics index must be re-uploaded (not serialized)
     autosave();
     return project;

@@ -18,10 +18,13 @@ Stop:   Ctrl+C
 """
 import sys
 import os
+import re
 import urllib.parse
 import urllib.request
 import urllib.error
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+SCHOLAR_HOST_RE = re.compile(r"^scholar\.google\.(com|[a-z]{2}|com\.[a-z]{2}|co\.[a-z]{2})$")
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -62,6 +65,14 @@ class Handler(SimpleHTTPRequestHandler):
         target = (params.get("url") or [None])[0]
         if not target:
             self.send_error(400, "missing url parameter")
+            return
+        parsed = urllib.parse.urlparse(target)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme not in ("http", "https") or parsed.username or parsed.password:
+            self.send_error(403, "unsupported url scheme")
+            return
+        if not SCHOLAR_HOST_RE.match(host):
+            self.send_error(403, "proxy only allows Google Scholar URLs")
             return
         try:
             req = urllib.request.Request(target, headers=BROWSER_HEADERS)

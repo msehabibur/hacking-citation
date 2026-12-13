@@ -43,14 +43,11 @@
         return;
       }
       const busyFor = rl.firstAt ? Math.round((now - rl.firstAt) / 1000) : 0;
-      const hint = window.Util.AppConfig.mailto && !/example\.com/.test(window.Util.AppConfig.mailto)
-        ? '' : ' Tip: add your email (top-right) for OpenAlex\'s higher-limit pool.';
       el.innerHTML = `⏳ <strong>OpenAlex is rate-limiting your requests.</strong> ` +
         `Next automatic retry in <span class="cd">${left}s</span>. ` +
         `The app keeps retrying with backoff — nothing is stuck. ` +
         `Limits usually clear within <strong>1–2 minutes</strong> of pausing` +
-        `${busyFor > 90 ? ` (waiting ${busyFor}s — consider switching network/IP for a fresh limit)` : ''}.` +
-        hint;
+        `${busyFor > 90 ? ` (waiting ${busyFor}s — consider switching network/IP for a fresh limit)` : ''}.`;
     };
     tick();
     rl.timer = setInterval(tick, 500);
@@ -105,7 +102,19 @@
       e.target.value = '';
     });
     $('#resetBtn').addEventListener('click', () => {
-      if (confirm('Reset and discard the current project?')) { Store.reset(); refreshAll(); setStep(1); toast('Reset.'); }
+      if (!confirm('Reset and discard the current project?')) return;
+      Store.reset();
+      for (let i = 1; i <= 7; i++) markStepDone(i, false);
+      ['#dashboard', '#resultTable', '#authorMatches'].forEach((s) => { const el = $(s); if (el) el.innerHTML = ''; });
+      status('#importStatus', '');
+      status('#ifStatus', '');
+      if ($('#runProgress')) $('#runProgress').hidden = true;
+      if ($('#resolveProgress')) $('#resolveProgress').textContent = '';
+      if ($('#resolveBarWrap')) $('#resolveBarWrap').style.display = 'none';
+      window.UI.renderJournalIFPreview();
+      refreshAll();
+      setStep(1);
+      toast('Reset.');
     });
   }
 
@@ -206,7 +215,7 @@
   }
 
   /** Import from pasted clipboard content (HTML flavor preferred, text fallback). */
-  function handlePastedProfile(html, text) {
+  async function handlePastedProfile(html, text) {
     try {
       let parsed = null;
       if (html && /gsc_a_tr/.test(html)) parsed = window.Scholar.parseProfileHtml(html);
@@ -216,10 +225,10 @@
           '“Show more” until all papers are visible, then select all (Cmd/Ctrl+A), copy (Cmd/Ctrl+C), and paste here again.');
       }
       $('#pasteBox').innerHTML = '';
-      ingestParsed(parsed);
-      track('profile-imported');
       status('#importStatus', `Imported ${parsed.papers.length} publications from your pasted profile.`, 'ok');
       toast(`${parsed.papers.length} publications imported.`);
+      track('profile-imported');
+      await ingestParsed(parsed);
     } catch (err) { status('#importStatus', err.message, 'err'); }
   }
 
@@ -314,22 +323,26 @@
 
   async function ingestParsed(parsed) {
     const p = Store.get();
-    p.meta.authorConfirmedName = p.meta.authorConfirmedName || parsed.profileName || '';
+    const switchingAuthor = parsed.profileName && p.meta.authorConfirmedName
+      && parsed.profileName.toLowerCase() !== p.meta.authorConfirmedName.toLowerCase();
+    if (parsed.profileName) p.meta.authorConfirmedName = parsed.profileName;
     p.meta.affiliation = parsed.affiliation || '';
     p.meta.scholarImportedAt = nowIso();
     if (parsed.scholarUserId) {
       p.meta.scholarUserId = parsed.scholarUserId;
-      if (!p.meta.scholarProfileUrl) {
-        p.meta.scholarProfileUrl = `https://scholar.google.com/citations?user=${parsed.scholarUserId}&hl=en`;
-      }
+      p.meta.scholarProfileUrl = `https://scholar.google.com/citations?user=${parsed.scholarUserId}&hl=en`;
     }
-    const variants = new Set(p.meta.authorNameVariants || []);
+    const variants = new Set(switchingAuthor ? [] : (p.meta.authorNameVariants || []));
     window.Scholar.nameVariants(parsed.profileName).forEach((v) => variants.add(v));
     p.meta.authorNameVariants = [...variants];
     p.papers = window.Scholar.toProjectPapers(parsed);
+    p.analysis = null;
+    if (switchingAuthor) { p.aliases = []; p.ignoredCoauthors = []; }
+    markStepDone(6, false);
     Store.log('import', `Imported ${p.papers.length} papers from Google Scholar`);
     Store.autosave();
     markStepDone(1);
+    if (p.meta.authorConfirmedName) markStepDone(2);
     refreshAll();
     setStep(3);
     // Auto-resolve verified author lists from OpenAlex so every later step is
@@ -380,7 +393,10 @@
 
   function setupDrop(dropSel, inputSel, onFile) {
     const drop = $(dropSel);
-    drop.addEventListener('click', () => $(inputSel).click());
+    // A <label> wrapping <input type="file"> already opens the picker natively.
+    if (drop.tagName !== 'LABEL') {
+      drop.addEventListener('click', (e) => { if (e.target !== $(inputSel)) $(inputSel).click(); });
+    }
     ['dragover', 'dragenter'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('drag'); }));
     ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('drag'); }));
     drop.addEventListener('drop', (e) => { const f = e.dataTransfer.files[0]; if (f) onFile(f); });
@@ -388,15 +404,20 @@
 
   /* ---------- step 2: author ---------- */
   function wireAuthor() {
+    let lastAuthorMatches = [];
     $('#authorName').addEventListener('change', (e) => {
       Store.get().meta.authorConfirmedName = e.target.value.trim();
       Store.autosave(); markStepDone(2, !!e.target.value.trim());
     });
-    $('#addVariantBtn').addEventListener('click', () => {
+    const addVariant = () => {
       const v = $('#newVariant').value.trim(); if (!v) return;
-      Store.get().meta.authorNameVariants.push(v); $('#newVariant').value = '';
+      const list = Store.get().meta.authorNameVariants;
+      if (!list.includes(v)) list.push(v);
+      $('#newVariant').value = '';
       Store.autosave(); window.UI.renderVariants();
-    });
+    };
+    $('#addVariantBtn').addEventListener('click', addVariant);
+    $('#newVariant').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addVariant(); } });
     $('#variantList').addEventListener('click', (e) => {
       const b = e.target.closest('[data-action="del-variant"]'); if (!b) return;
       Store.get().meta.authorNameVariants.splice(+b.dataset.i, 1);
@@ -406,13 +427,16 @@
       const name = $('#authorName').value.trim() || Store.get().meta.authorConfirmedName;
       if (!name) return toast('Enter your name first.');
       $('#authorMatches').innerHTML = '<p class="muted">Searching OpenAlex…</p>';
-      try { window.UI.renderAuthorMatches(await window.OpenAlex.searchAuthors(name)); }
-      catch (err) { $('#authorMatches').innerHTML = `<p class="status err">${err.message}</p>`; }
+      try {
+        lastAuthorMatches = await window.OpenAlex.searchAuthors(name);
+        window.UI.renderAuthorMatches(lastAuthorMatches);
+      } catch (err) {
+        $('#authorMatches').innerHTML = `<p class="status err">${window.Util.escapeHtml(err.message)}</p>`;
+      }
     });
-    $('#authorMatches').addEventListener('click', async (e) => {
+    $('#authorMatches').addEventListener('click', (e) => {
       const b = e.target.closest('[data-action="use-author-variants"]'); if (!b) return;
-      const matches = await window.OpenAlex.searchAuthors($('#authorName').value.trim());
-      const m = matches.find((x) => x.openalexId === b.dataset.id);
+      const m = lastAuthorMatches.find((x) => x.openalexId === b.dataset.id);
       if (!m) return;
       const set = new Set(Store.get().meta.authorNameVariants);
       set.add(m.name); (m.altNames || []).forEach((n) => set.add(n));
@@ -486,13 +510,27 @@
         paper.candidates = [];
         Store.log('choose-candidate', `Set match for: ${paper.canonicalTitle || paper.title}`);
         Store.autosave(); window.UI.renderPapers(); window.UI.renderCoauthors();
+      } else if (action === 'set-doi') {
+        const val = prompt('Enter the paper DOI (e.g. 10.1038/... or https://doi.org/...):', paper.doi || '');
+        if (val === null) return;
+        const norm = window.Util.normalizeDoi(val);
+        if (!norm || !window.Util.isValidDoi(norm)) return toast('That does not look like a valid DOI (expected 10.xxxx/...).');
+        paper.doi = norm;
+        paper.openalexId = null;
+        paper.candidates = [];
+        toast('Resolving paper by DOI…');
+        await window.Resolver.resolvePaper(paper);
+        Store.log('set-doi', `Set DOI ${norm} for: ${paper.canonicalTitle || paper.title}`);
+        Store.autosave(); window.UI.renderPapers(); window.UI.renderCoauthors(); window.UI.renderPreflight();
+        toast(paper.authorsVerified ? 'Paper resolved by DOI.' : 'DOI lookup finished, but authors could not be verified.');
       } else if (action === 'edit-authors') {
         const current = (paper.authors || []).map((a) => a.name).join('; ');
         const val = prompt('Edit the verified author list (separate names with “;”).\n\nOnly change this if you know the correct list — it affects independence classification.', current);
         if (val === null) return;
         paper.authors = val.split(';').map((s) => s.trim()).filter(Boolean).map((name) => ({ name }));
         paper.authorsVerified = paper.authors.length > 0;
-        paper.authorsSource = (paper.authorsSource || 'OpenAlex') + ' + manual edit';
+        const baseSrc = (paper.authorsSource || 'OpenAlex').replace(/\s*\+\s*manual edit$/i, '');
+        paper.authorsSource = baseSrc + ' + manual edit';
         Store.log('edit-authors', `Edited authors for: ${paper.canonicalTitle || paper.title}`);
         Store.autosave(); window.UI.renderPapers(); window.UI.renderCoauthors();
       }
@@ -531,12 +569,24 @@
       const gid = t.dataset.id;
       const g = p.aliases.find((x) => x.id === gid);
       if (t.dataset.action === 'del-alias') { p.aliases = p.aliases.filter((x) => x.id !== gid); }
-      else if (t.dataset.action === 'del-alias-name') { g.names.splice(+t.dataset.i, 1); }
-      else if (t.dataset.action === 'add-alias-name') {
+      else if (t.dataset.action === 'del-alias-name' && g) { g.names.splice(+t.dataset.i, 1); }
+      else if (t.dataset.action === 'add-alias-name' && g) {
         const inp = groupsEl.querySelector(`[data-alias-input="${gid}"]`);
-        if (inp && inp.value.trim()) { g.names.push(inp.value.trim()); if (!g.label) g.label = inp.value.trim(); }
+        const val = inp && inp.value.trim();
+        if (val) {
+          if (!g.names.includes(val)) g.names.push(val);
+          if (!g.label || g.label === 'New group') g.label = val;
+        }
       }
       Store.autosave(); window.UI.renderCoauthors();
+    });
+    groupsEl.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const inp = e.target.closest('[data-alias-input]'); if (!inp) return;
+      e.preventDefault();
+      const gid = inp.dataset.aliasInput;
+      const btn = groupsEl.querySelector(`[data-action="add-alias-name"][data-id="${gid}"]`);
+      if (btn) btn.click();
     });
 
     // Drag names from pool onto a group
@@ -602,7 +652,10 @@
   /* ---------- step 5: impact ---------- */
   function wireImpact() {
     setupDrop('#ifDrop', '#ifFile', handleIfFile);
-    $('#ifFile').addEventListener('change', (e) => { if (e.target.files[0]) handleIfFile(e.target.files[0]); });
+    $('#ifFile').addEventListener('change', (e) => {
+      if (e.target.files[0]) handleIfFile(e.target.files[0]);
+      e.target.value = '';
+    });
   }
   async function handleIfFile(file) {
     status('#ifStatus', 'Parsing metrics file…');
@@ -690,8 +743,13 @@
       const p = Store.get();
       if (!p.analysis) return toast('Run the analysis first.');
       const r = window.Independence.reclassify(p, p.analysis.citations, Store.getImpactIndex());
-      p.analysis.citations = r.citations; p.analysis.perPaper = r.perPaper;
-      p.analysis.summary = r.summary; p.analysis.reclassifiedAt = r.runAt;
+      p.analysis.citations = r.citations;
+      p.analysis.perPaper = r.perPaper;
+      p.analysis.skipped = r.skipped;
+      p.analysis.analyzedPaperCount = r.analyzedPaperCount;
+      p.analysis.summary = r.summary;
+      p.analysis.reclassifiedAt = r.runAt;
+      if (Store.getImpactIndex()) p.analysis.impactSource = Store.getImpactIndex().source;
       Store.log('reclassify', 'Reclassified citations after edits (no refetch)');
       Store.autosave(); refreshResults();
       toast('Reclassified with current aliases / author lists.');

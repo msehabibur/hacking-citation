@@ -4,7 +4,17 @@
  * and to cross-check author lists. No API key required (rate-limited).
  */
 (function () {
-  const { AppConfig, fetchJSON, normalizeDoi, sleep } = window.Util;
+  const { AppConfig, fetchJSON, normalizeDoi, isValidDoi, sleep } = window.Util;
+
+  /** Format a Semantic Scholar paper identifier; return null for unsupported URLs (e.g. OpenAlex). */
+  function toS2PaperId(idOrDoi) {
+    if (!idOrDoi) return null;
+    const raw = String(idOrDoi).trim();
+    if (!raw || /^https?:\/\/openalex\.org\//i.test(raw)) return null;
+    if (/^(DOI|ARXIV|MAG|ACL|PMID|PMCID|CorpusId):/i.test(raw)) return raw;
+    if (isValidDoi(raw)) return `DOI:${normalizeDoi(raw)}`;
+    return raw;
+  }
 
   function authHeaders() {
     const key = AppConfig.s2ApiKey;
@@ -41,11 +51,10 @@
 
   /** Resolve a paper id: accepts "DOI:...", "10.x/..." or an S2 paperId. */
   async function getPaper(idOrDoi) {
-    if (!idOrDoi) return null;
-    const d = normalizeDoi(idOrDoi);
-    const id = d ? `DOI:${d}` : idOrDoi;
+    const id = toS2PaperId(idOrDoi);
+    if (!id) return null;
     const url = `${AppConfig.s2Base}/paper/${encodeURIComponent(id)}?fields=${PAPER_FIELDS}`;
-    const res = await fetchJSON(url);
+    const res = await fetchJSON(url, { headers: authHeaders() });
     return shapePaper(res);
   }
 
@@ -54,9 +63,8 @@
    * S2 is aggressively rate-limited without a key, so this throttles.
    */
   async function getCitingPapers(idOrDoi, onProgress, maxPages = 20) {
-    if (!idOrDoi) return [];
-    const d = normalizeDoi(idOrDoi);
-    const id = d ? `DOI:${d}` : idOrDoi;
+    const id = toS2PaperId(idOrDoi);
+    if (!id) return [];
     const out = [];
     let offset = 0;
     const limit = 100;
@@ -65,7 +73,7 @@
         `?fields=${PAPER_FIELDS}&offset=${offset}&limit=${limit}`;
       let res;
       try {
-        res = await fetchJSON(url, { retries: 2 });
+        res = await fetchJSON(url, { retries: 2, headers: authHeaders() });
       } catch (e) {
         break; // S2 is optional; fail soft.
       }
@@ -78,7 +86,7 @@
       if (onProgress) onProgress(out.length);
       if (data.length < limit || res.next == null) break;
       offset = res.next;
-      await sleep(1200); // be polite to keyless S2
+      await sleep(AppConfig.s2ApiKey ? 350 : 1200);
     }
     return out;
   }
@@ -89,9 +97,8 @@
    * @returns {Promise<Array<{doi, title, s2Id, contexts:string[], intents:string[], isInfluential:boolean}>>}
    */
   async function getCitationContexts(idOrDoi, onProgress, maxPages = 30) {
-    if (!idOrDoi) return [];
-    const d = normalizeDoi(idOrDoi);
-    const id = d ? `DOI:${d}` : idOrDoi;
+    const id = toS2PaperId(idOrDoi);
+    if (!id) return [];
     const fields = 'contexts,intents,isInfluential,' + PAPER_FIELDS;
     const out = [];
     let offset = 0; const limit = 100;
@@ -161,5 +168,5 @@
     return out;
   }
 
-  window.SemanticScholar = { getPaper, getCitingPapers, getCitationContexts, searchAuthors, getAuthorPapers, shapePaper };
+  window.SemanticScholar = { getPaper, getCitingPapers, getCitationContexts, searchAuthors, getAuthorPapers, shapePaper, toS2PaperId };
 })();

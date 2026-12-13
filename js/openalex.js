@@ -22,10 +22,12 @@
 
   function extractAuthors(work) {
     const a = (work && work.authorships) || [];
+    const normOrcid = window.Names && window.Names.normalizeOrcid;
     return a.map((au) => ({
       name: window.Util.cleanText((au.author && au.author.display_name) || au.raw_author_name || ''),
       rawName: au.raw_author_name || '',
       openalexId: (au.author && au.author.id) || null,
+      orcid: normOrcid ? normOrcid(au.author && au.author.orcid) : ((au.author && au.author.orcid) || null),
       institutions: (au.institutions || []).map((i) => i.display_name).filter(Boolean),
       countries: (au.countries || []).filter(Boolean),
     })).filter((x) => x.name);
@@ -78,7 +80,7 @@
   /** Look up by OpenAlex work id (full URL or bare W-id). */
   async function getById(id) {
     if (!id) return null;
-    const bare = String(id).replace('https://openalex.org/', '');
+    const bare = String(id).replace(/^https?:\/\/openalex\.org\//i, '');
     const url = `${AppConfig.openAlexBase}/works/${encodeURIComponent(bare)}?select=${WORK_SELECT}&${mailtoParam()}`;
     const w = await fetchJSON(url);
     return shapeWork(w);
@@ -87,9 +89,14 @@
   /** Search works by title (optionally constrained by year). Returns shaped candidates. */
   async function searchByTitle(title, year, perPage = 10) {
     if (!title) return [];
-    // Commas/colons/parentheses/etc. break OpenAlex's filter syntax (comma
-    // separates filters), so strip them — title.search matches tokens anyway.
-    const clean = String(title).replace(/[,:|()<>=\[\]{}"]/g, ' ').replace(/\s+/g, ' ').trim();
+    // Commas/colons/parentheses/exclamation marks break OpenAlex's filter syntax,
+    // so strip them — title.search matches tokens anyway.
+    const clean = String(title)
+      .replace(/[,:|()<>=\[\]{}"!]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 280);
+    if (!clean) return [];
     let filter = `title.search:${encodeURIComponent(clean)}`;
     if (year) filter += `,publication_year:${year}`;
     const url = `${AppConfig.openAlexBase}/works?filter=${filter}&per-page=${perPage}&select=${WORK_SELECT}&${mailtoParam()}`;
@@ -106,7 +113,7 @@
    */
   async function getCitingWorks(workId, onProgress) {
     if (!workId) return [];
-    const bare = String(workId).replace('https://openalex.org/', '');
+    const bare = String(workId).replace(/^https?:\/\/openalex\.org\//i, '');
     let cursor = '*';
     const out = [];
     let total = null;
@@ -134,7 +141,7 @@
    */
   async function getAuthorWorks(authorId, onProgress) {
     if (!authorId) return [];
-    const bare = String(authorId).replace('https://openalex.org/', '');
+    const bare = String(authorId).replace(/^https?:\/\/openalex\.org\//i, '');
     let cursor = '*';
     const out = [];
     let total = null;
@@ -182,7 +189,7 @@
    * @param {(done,total)=>void} onProgress
    */
   async function getSources(sourceIds, onProgress) {
-    const ids = [...new Set((sourceIds || []).filter(Boolean).map((s) => String(s).replace('https://openalex.org/', '')))];
+    const ids = [...new Set((sourceIds || []).filter(Boolean).map((s) => String(s).replace(/^https?:\/\/openalex\.org\//i, '')))];
     const out = [];
     const CHUNK = 50; // OpenAlex OR-filter cap
     for (let i = 0; i < ids.length; i += CHUNK) {

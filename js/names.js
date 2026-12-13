@@ -16,80 +16,165 @@ const NAME_PARTICLES = new Set([
   'du', 'dos', 'das', 'bin', 'ibn', 'al', 'el', 'ter', 'ten', 'op', 'st',
 ]);
 
-const NAME_SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv', 'v']);
+const NAME_SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv']);
+const CREDENTIAL_SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv', 'v', 'phd', 'md', 'do', 'dds', 'dvm', 'rn', 'frs']);
+const JUNK_AUTHORS = new Set(['et al', 'anonymous', 'unknown']);
 
-/** Strip accents/diacritics and lowercase. */
+const EXTRA_FOLD = {
+  'ł': 'l', 'ø': 'o', 'đ': 'd', 'ı': 'i', 'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'ð': 'd', 'þ': 'th',
+};
+
+/** Strip accents/diacritics, fold non-decomposing Latin characters, and lowercase. */
 function foldAccents(s) {
   return (s || '')
     .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase();
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[łøđıßæœðþ]/g, (ch) => EXTRA_FOLD[ch] || ch);
 }
 
-/** Collapse to a clean token stream: letters and single spaces only. */
-function cleanTokens(s) {
-  return foldAccents(s)
-    .replace(/[.\-'`]/g, ' ')     // treat punctuation as separators
-    .replace(/[^a-z\s]/g, ' ')    // drop anything non-alpha
-    .replace(/\s+/g, ' ')
-    .trim()
-    .split(' ')
+/** Normalize an ORCID string to bare 0000-0000-0000-000X form, or null. */
+function normalizeOrcid(raw) {
+  if (!raw) return null;
+  const m = String(raw).trim().toUpperCase().match(/(\d{4}-\d{4}-\d{4}-\d{3}[\dX])/);
+  return m ? m[1] : null;
+}
+
+/** Collapse to a clean token stream; optionally keep hyphens intact inside words. */
+function cleanTokens(s, keepHyphens = false) {
+  // Join intra-word apostrophes so O'Brien / D'Angelo stay a single surname token.
+  let t = foldAccents(s).replace(/([a-z])['’`]([a-z])/g, '$1$2');
+  t = keepHyphens
+    ? t.replace(/[.'`]/g, ' ').replace(/[^a-z\-\s]/g, ' ').replace(/(^|\s)-+|-+(\s|$)/g, ' ')
+    : t.replace(/[.\-'`’]/g, ' ').replace(/[^a-z\s]/g, ' ');
+  return t.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+}
+
+/** True when all tokens in a comma segment are generational/credential suffixes. */
+function isSuffixOnly(segment) {
+  const toks = cleanTokens(segment);
+  return toks.length > 0 && toks.every((t) => CREDENTIAL_SUFFIXES.has(t));
+}
+
+/** Expand Google-Scholar-style concatenated initials ("MH Rahman" -> ["m","h"]). */
+function expandGivenInitials(rawGiven, givenTokens, wholeNameAllCaps, fromComma = false) {
+  if (wholeNameAllCaps) return givenTokens.map((t) => t[0]).filter(Boolean);
+  // Extract raw word tokens preserving original case (splitting on space/period/hyphen).
+  const rawWords = String(rawGiven || '')
+    .replace(/([A-Za-z])['’`]([A-Za-z])/g, '$1$2')
+    .split(/[\s.\-]+/)
+    .map((w) => w.replace(/[^A-Za-z]/g, ''))
     .filter(Boolean);
+  const out = [];
+  for (let i = 0; i < rawWords.length; i++) {
+    const w = rawWords[i];
+    const low = w.toLowerCase();
+    // Only drop trailing generational suffix in comma format ("Smith, John Jr.").
+    if (fromComma && i === rawWords.length - 1 && i > 0 && NAME_SUFFIXES.has(low)) continue;
+    // Mixed-case full name with an ALL-CAPS 2-3 letter given token like "MH" or "AB".
+    if (/^[A-Z]{2,3}$/.test(w)) {
+      for (const ch of low) out.push(ch);
+    } else {
+      out.push(low[0]);
+    }
+  }
+  return out.length ? out : givenTokens.map((t) => t[0]).filter(Boolean);
 }
 
 /**
  * Parse a raw name string into { last, given: [tokens], initials: [chars] }.
- * Handles "Last, First M", "First M Last", "F. M. Last", "A Jain", etc.
+ * Handles "Last, First M", "First M Last", "F. M. Last", "MH Rahman",
+ * "John Smith, Jr.", "Ana Garcia-Lopez", "Conan O'Brien", etc.
  */
 function parseName(raw) {
   if (!raw) return { last: '', given: [], initials: [], display: '' };
   const display = String(raw).trim();
+  const letters = display.replace(/[^A-Za-z]/g, '');
+  const wholeAllCaps = letters.length > 1 && letters === letters.toUpperCase();
+  const flatCheck = cleanTokens(display).join(' ');
+  if (!flatCheck || JUNK_AUTHORS.has(flatCheck)) {
+    return { last: '', given: [], initials: [], display };
+  }
 
-  let lastPart, givenPart;
-  if (display.includes(',')) {
+  let lastPart, givenPart, rawGivenForInitials = '', fromComma = false;
+  const commaParts = display.split(',').map((s) => s.trim()).filter(Boolean);
+  // Drop trailing suffix-only comma segments ("John Smith, Jr." or "Smith, John, III").
+  while (commaParts.length > 1 && isSuffixOnly(commaParts[commaParts.length - 1])) {
+    commaParts.pop();
+  }
+
+  if (commaParts.length >= 2) {
     // "Last, First M"
-    const [l, g] = display.split(',');
-    lastPart = cleanTokens(l);
-    givenPart = cleanTokens(g || '');
+    fromComma = true;
+    lastPart = cleanTokens(commaParts[0]);
+    rawGivenForInitials = commaParts.slice(1).join(' ');
+    givenPart = cleanTokens(rawGivenForInitials);
+    while (givenPart.length > 1 && NAME_SUFFIXES.has(givenPart[givenPart.length - 1])) givenPart.pop();
   } else {
-    const toks = cleanTokens(display);
-    if (toks.length === 0) return { last: '', given: [], initials: [], display };
-    if (toks.length === 1) return { last: toks[0], given: [], initials: [], display };
+    const single = commaParts[0] || display;
+    const kept = cleanTokens(single, true);
+    if (kept.length === 0) return { last: '', given: [], initials: [], display };
+    if (kept.length === 1) {
+      return { last: kept[0].replace(/-/g, ' ').trim(), given: [], initials: [], display };
+    }
 
     // Drop trailing suffix tokens (jr, iii, ...)
-    let end = toks.length;
-    while (end > 1 && NAME_SUFFIXES.has(toks[end - 1])) end--;
+    let end = kept.length;
+    while (end > 1 && NAME_SUFFIXES.has(kept[end - 1])) end--;
 
-    // Grab the last token as surname, absorbing leading particles.
+    // Grab the last token (keeping hyphenated surname together) and leading particles.
     let start = end - 1;
-    while (start > 1 && NAME_PARTICLES.has(toks[start - 1])) start--;
+    while (start > 1 && NAME_PARTICLES.has(kept[start - 1])) start--;
 
-    lastPart = toks.slice(start, end);
-    givenPart = toks.slice(0, start);
+    lastPart = kept.slice(start, end).flatMap((t) => t.split('-').filter(Boolean));
+    givenPart = kept.slice(0, start).flatMap((t) => t.split('-').filter(Boolean));
+    // Recover raw given substring (preserving case) for Scholar concatenated-initial detection.
+    const rawParts = single.trim().split(/\s+/);
+    const tailCount = kept.length - start;
+    rawGivenForInitials = rawParts.slice(0, Math.max(0, rawParts.length - tailCount)).join(' ');
   }
 
   const last = lastPart.join(' ');
   const given = givenPart;
-  const initials = given.map((t) => t[0]).filter(Boolean);
+  const initials = expandGivenInitials(rawGivenForInitials, given, wholeAllCaps, fromComma);
   return { last, given, initials, display };
+}
+
+function initialsCompatible(initsA, initsB) {
+  const n = Math.min(initsA.length, initsB.length);
+  for (let i = 0; i < n; i++) {
+    if (initsA[i] !== initsB[i]) return false;
+  }
+  return true;
 }
 
 /**
  * Heuristic same-person test between two parsed names.
- * Rule: surnames must be equal, AND every shared-position initial that BOTH
- * names possess must be equal. Missing given-name info does not block a match
- * (conservative). Differing first initials => not the same person.
+ * Rule: surnames must be equal (including compound surname match such as
+ * "Ana Garcia-Lopez" vs "Ana Garcia Lopez"), AND every shared-position initial
+ * that BOTH names possess must be equal. Missing given-name info does not block
+ * a match (conservative). Differing first initials => not the same person.
  */
 function heuristicSame(a, b) {
   if (!a.last || !b.last) return false;
-  if (a.last !== b.last) return false;
-
-  const n = Math.min(a.initials.length, b.initials.length);
-  for (let i = 0; i < n; i++) {
-    if (a.initials[i] !== b.initials[i]) return false;
+  if (a.last === b.last) {
+    return initialsCompatible(a.initials, b.initials);
   }
-  // Same surname + compatible initials (or one side initial-less) => match.
-  return true;
+  // Compound surname fallback: "Ana Garcia-Lopez" (last="garcia lopez", given=["ana"])
+  // vs "Ana Garcia Lopez" (last="lopez", given=["ana","garcia"]).
+  if (a.last.includes(' ') && b.given.length >= 1) {
+    const combinedB = `${b.given[b.given.length - 1]} ${b.last}`;
+    if (combinedB === a.last) {
+      return initialsCompatible(a.initials, b.initials.slice(0, Math.max(0, b.initials.length - 1)));
+    }
+  }
+  if (b.last.includes(' ') && a.given.length >= 1) {
+    const combinedA = `${a.given[a.given.length - 1]} ${a.last}`;
+    if (combinedA === b.last) {
+      return initialsCompatible(a.initials.slice(0, Math.max(0, a.initials.length - 1)), b.initials);
+    }
+  }
+  return false;
 }
 
 /**
@@ -188,4 +273,4 @@ function clusterNames(rawNames) {
   return clusters.map((c) => ({ rep: c.rep, variants: [...c.variants] }));
 }
 
-window.Names = { parseName, heuristicSame, NameMatcher, canonicalLabel, clusterNames, foldAccents };
+window.Names = { parseName, heuristicSame, NameMatcher, canonicalLabel, clusterNames, foldAccents, normalizeOrcid };

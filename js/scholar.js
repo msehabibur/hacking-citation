@@ -48,16 +48,19 @@
       const venueRaw = grays[1] ? grays[1].textContent.trim() : '';
       const citedByTxt = citedEl ? citedEl.textContent.replace(/[^0-9]/g, '') : '';
       const citedBy = citedByTxt ? parseInt(citedByTxt, 10) : 0;
-      const year = yearEl ? parseYear(yearEl.textContent) : parseYear(venueRaw);
+      const year = (yearEl && parseYear(yearEl.textContent)) || parseYear(venueRaw);
       let scholarUrl = null;
-      if (titleEl && titleEl.getAttribute('href')) {
-        scholarUrl = 'https://scholar.google.com' + titleEl.getAttribute('href');
+      const tHref = titleEl && titleEl.getAttribute('href');
+      if (tHref && (/^https?:\/\//i.test(tHref) || tHref.startsWith('/'))) {
+        scholarUrl = /^https?:\/\//i.test(tHref) ? tHref : 'https://scholar.google.com' + tHref;
       }
       // The cited-by count links to the Scholar "cites=…" listing page — keep
       // it: the evidence-pack workflow sends the user straight there.
       let citedByUrl = null;
       const cbHref = citedEl && citedEl.getAttribute('href');
-      if (cbHref) citedByUrl = cbHref.startsWith('http') ? cbHref : 'https://scholar.google.com' + cbHref;
+      if (cbHref && (/^https?:\/\//i.test(cbHref) || cbHref.startsWith('/'))) {
+        citedByUrl = /^https?:\/\//i.test(cbHref) ? cbHref : 'https://scholar.google.com' + cbHref;
+      }
       return { title, scholarAuthors, venueRaw, year, citedBy, scholarUrl, citedByUrl };
     }).filter((p) => p.title);
 
@@ -85,10 +88,19 @@
       const ym = v && v.match(/(19|20)\d{2}/);
       if (!ym) continue;
       let citedBy = 0, j = i + 3;
-      if (j < lines.length && isNum(lines[j]) && !isYear(lines[j])) { citedBy = parseInt(lines[j], 10); j++; }
+      if (j < lines.length && isNum(lines[j])) {
+        const nextIsStar = j + 1 < lines.length && lines[j + 1] === '*';
+        const yearAfter = nextIsStar
+          ? (j + 2 < lines.length && isYear(lines[j + 2]))
+          : (j + 1 < lines.length && isYear(lines[j + 1]));
+        if (!isYear(lines[j]) || yearAfter) {
+          citedBy = parseInt(lines[j], 10);
+          j++;
+        }
+      }
       if (j < lines.length && lines[j] === '*') j++;
       if (j < lines.length && isYear(lines[j])) j++;
-      papers.push({ title: t, scholarAuthors: a, venueRaw: v, year: parseInt(ym[0], 10), citedBy, scholarUrl: null });
+      papers.push({ title: t, scholarAuthors: a, venueRaw: v, year: parseInt(ym[0], 10), citedBy, scholarUrl: null, citedByUrl: null });
       i = j - 1;
     }
     return { profileName: '', affiliation: '', scholarUserId: null, papers };

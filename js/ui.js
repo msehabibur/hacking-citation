@@ -29,7 +29,7 @@
 
   function status(id, msg, cls = '') {
     const el = $(id);
-    if (el) { el.className = 'status ' + cls; el.innerHTML = msg; }
+    if (el) { el.className = 'status ' + cls; el.textContent = msg; }
   }
 
   /* ---- Step 2: author identity ---- */
@@ -99,6 +99,7 @@
           </span>
         </label>
         <div class="pactions">
+          <button class="btn ghost" data-action="set-doi" data-id="${pp.id}" title="Set DOI and re-resolve">Set DOI</button>
           <button class="btn ghost" data-action="edit-authors" data-id="${pp.id}" title="Edit author list">Edit authors</button>
           <button class="btn ghost danger" data-action="remove-paper" data-id="${pp.id}">Remove</button>
         </div>
@@ -146,11 +147,18 @@
     const leftovers = [];
     for (const name of idless) {
       const hit = clusters.find((c) => c.variants.some((v) => matcher.same(v, name)));
-      if (hit) { if (!hit.variants.includes(name)) hit.variants.push(name); }
-      else leftovers.push(name);
+      if (hit) {
+        if (!hit.variants.includes(name)) hit.variants.push(name);
+        hit.count++;
+      } else {
+        leftovers.push(name);
+      }
     }
+    const leftoverFreq = new Map();
+    for (const name of leftovers) leftoverFreq.set(name, (leftoverFreq.get(name) || 0) + 1);
     for (const c of window.Names.clusterNames(leftovers)) {
-      clusters.push({ rep: c.rep, variants: c.variants, openalexId: null, affiliation: null, count: c.variants.length });
+      const appearances = c.variants.reduce((sum, v) => sum + (leftoverFreq.get(v) || 0), 0);
+      clusters.push({ rep: c.rep, variants: c.variants, openalexId: null, affiliation: null, count: appearances });
     }
 
     // Drop coauthors the user chose to ignore.
@@ -238,8 +246,7 @@
           (HTTP 429), which happens after many quick lookups and clears on its own in a minute or two. Fixes:
           <ul>
             <li><strong>Wait ~1–2 minutes</strong>, then click <strong>Retry</strong> below — it keeps only the unresolved ones and accumulates matches each time.</li>
-            <li>Put your real email in the <em>“Contact email for APIs”</em> box (top right) for OpenAlex's faster, higher-limit pool.</li>
-            <li>Or go to <strong>step 3</strong>, pick the correct match for any “ambiguous” paper, or paste its DOI via “Edit”.</li>
+            <li>Or go to <strong>step 3</strong>, pick the correct match for any “ambiguous” paper, or paste its DOI via <strong>Set DOI</strong>.</li>
           </ul>
           <button class="btn" data-action="retry-unresolved">↻ Retry the ${notReady.length} unresolved paper(s)</button>
           <span id="preflightRetry" class="muted"></span>
@@ -253,9 +260,12 @@
   /* ---- Step 7: dashboard & tables ---- */
   function stat(k, v, cls = '') { return `<div class="stat ${cls}"><div class="k">${escapeHtml(k)}</div><div class="v">${v}</div></div>`; }
 
-  function minibars(obj, max, colorVar = 'var(--accent)') {
-    const entries = Object.entries(obj || {}).sort((a, b) => b[1] - a[1]).slice(0, max || 12);
-    const top = entries.length ? Math.max(...entries.map((e) => e[1])) : 1;
+  function minibars(obj, max, colorVar = 'var(--accent)', sortMode = 'desc') {
+    let entries = Object.entries(obj || {});
+    if (sortMode === 'key') entries.sort((a, b) => Number(a[0]) - Number(b[0]) || String(a[0]).localeCompare(String(b[0])));
+    else if (sortMode !== 'preserve') entries.sort((a, b) => b[1] - a[1]);
+    entries = entries.slice(0, max || 12);
+    const top = entries.length ? Math.max(...entries.map((e) => e[1]), 1) : 1;
     return `<div class="minibars">${entries.map(([k, v]) => `
       <div class="minibar"><span title="${escapeHtml(k)}">${escapeHtml(String(k).slice(0, 46))}</span>
       <span class="track"><span class="fillb" style="width:${Math.round((v / top) * 100)}%;background:${colorVar}"></span></span>
@@ -281,14 +291,14 @@
         ${stat('Independent · highly-cited', s.independentHighlyCited || 0, 'indep')}
       </div>
       <div class="split">
-        <div class="breakout"><h3>Independent citations by year</h3>${minibars(s.independentByYear, 20, 'var(--indep)')}</div>
+        <div class="breakout"><h3>Independent citations by year</h3>${minibars(s.independentByYear, 20, 'var(--indep)', 'key')}</div>
         <div class="breakout"><h3>Citations by venue (top)</h3>${minibars(s.byVenue, 12)}</div>
       </div>
       <div class="split">
         <div class="breakout"><h3>Impact-factor buckets (all citations)</h3>${minibars({
           'IF > 20': s.ifBuckets?.['>20'] || 0, 'IF 10–20': s.ifBuckets?.['10-20'] || 0,
           'IF 5–10': s.ifBuckets?.['5-10'] || 0, 'IF < 5': s.ifBuckets?.['<5'] || 0,
-          'IF unknown': s.ifBuckets?.unknown || 0 }, 6, 'var(--brand)')}</div>
+          'IF unknown': s.ifBuckets?.unknown || 0 }, 6, 'var(--brand)', 'preserve')}</div>
         <div class="breakout"><h3>Citing countries ${Object.keys(s.byCountry || {}).length ? '' : '<span class="muted">(no affiliation data)</span>'}</h3>${minibars(s.byCountry, 12)}</div>
       </div>`;
   }
@@ -304,7 +314,7 @@
       <td>${esc(c.venue || '')}</td>
       <td>${c.doi ? `<a href="https://doi.org/${escapeHtml(c.doi)}" target="_blank" rel="noopener">${escapeHtml(c.doi)}</a>` : ''}</td>
       <td>${escapeHtml(c.sourceDb || '')}</td>
-      <td><span class="tag ${cls}">${cls === 'unverified' ? 'UNVERIFIED' : cls}</span></td>
+      <td><span class="tag ${cls}">${cls === 'unverified' ? 'Unverified' : cls}</span></td>
       <td class="shared">${shared}</td>
       <td>${c.impactFactor != null ? c.impactFactor : '<span class="muted">Unknown</span>'}</td>
       <td>${escapeHtml(c.citingCitedByCount != null ? String(c.citingCitedByCount) : '')}</td>
@@ -373,7 +383,7 @@
       return `<div class="ctx-card">
         <div class="ctx-head">
           ${notabilityTag(c.notability)}
-          <span class="tag ${c.classification}">${c.classification === 'unverified' ? 'UNVERIFIED' : c.classification}</span>
+          <span class="tag ${c.classification}">${c.classification === 'unverified' ? 'Unverified' : c.classification}</span>
           <strong>${esc(c.citingTitle)}</strong>
           <span class="muted">${c.year || ''} · ${esc(c.venue || '')}</span>
         </div>
@@ -402,10 +412,12 @@
       .join(' ').toLowerCase().includes(f);
 
     if (tab === 'papers') {
-      const rows = (a.summary.perPaper || []).map((r) => `<tr>
+      const list = (a.summary.perPaper || []).filter((r) => !f || `${r.title} ${r.year || ''}`.toLowerCase().includes(f));
+      const rows = list.map((r) => `<tr>
         <td>${escapeHtml(r.title)}</td><td>${r.year || ''}</td><td>${r.total}</td>
         <td>${r.independent}</td><td>${r.dependent}</td><td>${r.unverified}</td>
-        <td>${r.scholarCitedBy == null ? '' : r.scholarCitedBy}</td></tr>`).join('');
+        <td>${r.scholarCitedBy == null ? '' : r.scholarCitedBy}</td></tr>`).join('') ||
+        '<tr><td colspan="7" class="muted">No matching papers.</td></tr>';
       el.innerHTML = `<table class="data"><thead><tr><th>Cited paper</th><th>Year</th><th>Total</th>
         <th>Independent</th><th>Dependent</th><th>Unverified</th><th>Cited-by</th></tr></thead><tbody>${rows}</tbody></table>`;
       return;

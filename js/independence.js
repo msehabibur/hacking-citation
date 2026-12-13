@@ -37,32 +37,76 @@
     return pts.some((x) => x.includes('review'));
   }
 
-  /** Merge OpenAlex + S2 citing lists, dedupe, preferring OpenAlex records. */
+  /** Merge OpenAlex + S2 citing lists, dedupe by id/DOI and secondary title+year, preferring OpenAlex. */
   function mergeCiting(oaList, s2List) {
     const map = new Map();
-    for (const w of oaList) { w.sourceDb = 'OpenAlex'; map.set(dedupeKey(w), w); }
+    const seenTitleYear = new Set();
+    const tyKey = (w) => {
+      const nt = normTitle(w.title);
+      return nt ? `${nt}:${w.year || ''}` : null;
+    };
+    for (const w of oaList) {
+      w.sourceDb = 'OpenAlex';
+      map.set(dedupeKey(w), w);
+      const ty = tyKey(w);
+      if (ty) seenTitleYear.add(ty);
+    }
     for (const w of s2List) {
       const k = dedupeKey(w);
-      if (!map.has(k)) { w.sourceDb = 'Semantic Scholar'; map.set(k, w); }
+      const ty = tyKey(w);
+      if (!map.has(k) && !(ty && seenTitleYear.has(ty))) {
+        w.sourceDb = 'Semantic Scholar';
+        map.set(k, w);
+        if (ty) seenTitleYear.add(ty);
+      }
     }
     return [...map.values()];
   }
 
   function classifyOne(citedPaper, citingWork, matcher) {
-    const citedNames = (citedPaper.authors || []).map((a) => a.name).filter(Boolean);
-    const citingNames = (citingWork.authors || []).map((a) => a.name).filter(Boolean);
-    const verified = citingNames.length > 0;
+    const citedObjs = (citedPaper.authors || []).filter((a) => a && a.name);
+    const citingObjs = (citingWork.authors || []).filter((a) => a && a.name);
+    const citedNames = citedObjs.map((a) => a.name);
+    const citingNames = citingObjs.map((a) => a.name);
+    const verified = citedNames.length > 0 && citingNames.length > 0;
+    const normOrcid = window.Names && window.Names.normalizeOrcid;
 
     let classification, sharedAuthors = [], justification;
     if (!verified) {
       classification = 'unverified';
-      justification = 'UNVERIFIED — do not use: the full author list of the citing paper ' +
-        'could not be retrieved from OpenAlex/Crossref/Semantic Scholar, so independence cannot be confirmed.';
+      justification = citedNames.length === 0
+        ? 'UNVERIFIED — do not use: the cited paper has no verified author list, so independence cannot be confirmed.'
+        : 'UNVERIFIED — do not use: the full author list of the citing paper ' +
+          'could not be retrieved from OpenAlex/Crossref/Semantic Scholar, so independence cannot be confirmed.';
     } else {
       sharedAuthors = matcher.sharedAuthors(citedNames, citingNames);
+      // Also catch surname changes / transliterations when both authors carry the same ORCID.
+      if (normOrcid) {
+        const citedByOrcid = new Map();
+        for (const a of citedObjs) {
+          const oid = normOrcid(a.orcid);
+          if (oid && !citedByOrcid.has(oid)) citedByOrcid.set(oid, a.name);
+        }
+        if (citedByOrcid.size) {
+          const seenPairs = new Set(sharedAuthors.map((s) => `${s.cited}||${s.citing}`));
+          for (const b of citingObjs) {
+            const oid = normOrcid(b.orcid);
+            if (oid && citedByOrcid.has(oid)) {
+              const citedName = citedByOrcid.get(oid);
+              const pairKey = `${citedName}||${b.name}`;
+              if (!seenPairs.has(pairKey)) {
+                seenPairs.add(pairKey);
+                sharedAuthors.push({ cited: citedName, citing: b.name, viaOrcid: oid });
+              }
+            }
+          }
+        }
+      }
       if (sharedAuthors.length > 0) {
         classification = 'dependent';
-        const pairs = sharedAuthors.map((s) => `"${s.citing}" ≈ "${s.cited}"`).join('; ');
+        const pairs = sharedAuthors
+          .map((s) => `"${s.citing}" ≈ "${s.cited}"${s.viaOrcid ? ` (ORCID ${s.viaOrcid})` : ''}`)
+          .join('; ');
         justification = `Dependent: ${sharedAuthors.length} shared author(s) after name normalization` +
           (matcher.groups && matcher.groups.length ? ' and user-confirmed aliases' : '') + `: ${pairs}.`;
       } else {
@@ -109,8 +153,8 @@
   function assignCategory(c) {
     if (c.classification === 'unverified') { c.citationCategory = 'Unverified'; return; }
     if (c.classification === 'dependent') { c.citationCategory = 'Verified dependent'; return; }
-    // independent
-    if (c.impactFactor != null && c.impactFactor > 10) c.citationCategory = 'Independent — high-impact';
+    // independent (aligned with IF >= 10 top-journal bucket)
+    if (c.impactFactor != null && c.impactFactor >= 10) c.citationCategory = 'Independent — high-impact';
     else if (c.impactFactor != null) c.citationCategory = 'Independent — standard';
     else c.citationCategory = 'Independent — impact unknown';
   }
@@ -142,9 +186,9 @@
       } catch (e) { return false; }
 
       let s2Citing = [];
-      if (useS2) {
+      if (useS2 && paper.doi) {
         try {
-          s2Citing = await window.SemanticScholar.getCitingPapers(paper.doi || paper.openalexId, () => {});
+          s2Citing = await window.SemanticScholar.getCitingPapers(paper.doi, () => {});
         } catch (e) { /* optional source */ }
       }
 
@@ -289,36 +333,51 @@
     return s;
   }
 
-  /** Recompute classifications + summary after aliases/paper-authors change,
+  /** Recompute classifications + summary after aliases/paper-authors/included-papers change,
    *  WITHOUT re-fetching (reuses stored citingAuthorObjs). */
   function reclassify(project, citations, impactIndex) {
     const matcher = new window.Names.NameMatcher(project.aliases || []);
     const paperById = {};
     for (const p of (project.papers || [])) paperById[p.id] = p;
+    const activeCitations = [];
     for (const c of citations) {
-      if (c.manualVerified) continue; // respect manual overrides
       const paper = paperById[c.citedPaperId];
-      if (!paper) continue;
-      const citingWork = { authors: c.citingAuthorObjs || (c.citingAuthors || []).map((n) => ({ name: n })),
-        type: c.type, publicationTypes: [] };
-      const cls = classifyOne(paper, citingWork, matcher);
-      c.citedPaperAuthors = (paper.authors || []).map((a) => a.name);
-      c.classification = cls.classification;
-      c.sharedAuthors = cls.sharedAuthors;
-      c.justification = cls.justification;
-      c.verifiedAuthorList = cls.verified;
+      // Drop citations belonging to papers the user removed or excluded in Step 3.
+      if (paper && !paper.include) continue;
+      if (!c.manualVerified && paper) {
+        const citingWork = { authors: c.citingAuthorObjs || (c.citingAuthors || []).map((n) => ({ name: n })),
+          type: c.type, publicationTypes: [] };
+        const cls = classifyOne(paper, citingWork, matcher);
+        c.citedPaperAuthors = (paper.authors || []).map((a) => a.name);
+        c.classification = cls.classification;
+        c.sharedAuthors = cls.sharedAuthors;
+        c.justification = cls.justification;
+        c.verifiedAuthorList = cls.verified;
+      }
       if (impactIndex) impactIndex.apply(c);
       assignCategory(c);
+      activeCitations.push(c);
     }
-    const perPaper = rebuildPerPaper(project, citations);
-    return { citations, perPaper, summary: computeSummary(citations, perPaper, []), runAt: nowIso() };
+    const skipped = (project.papers || []).filter((p) => p.include && !(p.authorsVerified && p.openalexId));
+    const perPaper = rebuildPerPaper(project, activeCitations);
+    const analyzedPaperCount = (project.papers || []).filter((p) => p.include && p.authorsVerified && p.openalexId).length;
+    return {
+      citations: activeCitations,
+      perPaper,
+      skipped: skipped.map((p) => ({ id: p.id, title: p.title, reason: p.resolveStatus })),
+      analyzedPaperCount,
+      summary: computeSummary(activeCitations, perPaper, skipped),
+      runAt: nowIso(),
+    };
   }
 
   function rebuildPerPaper(project, citations) {
     const byId = {};
     for (const p of (project.papers || [])) {
+      if (!p.include) continue;
       byId[p.id] = { paperId: p.id, title: p.canonicalTitle || p.title, year: p.year,
-        total: 0, independent: 0, dependent: 0, unverified: 0, scholarCitedBy: p.scholarCitedBy };
+        total: 0, independent: 0, dependent: 0, unverified: 0, scholarCitedBy: p.scholarCitedBy,
+        _analyzed: !!(p.authorsVerified && p.openalexId) };
     }
     for (const c of citations) {
       const row = byId[c.citedPaperId];
@@ -328,8 +387,10 @@
       else if (c.classification === 'dependent') row.dependent++;
       else row.unverified++;
     }
-    return Object.values(byId).filter((r) => r.total > 0);
+    return Object.values(byId)
+      .filter((r) => r.total > 0 || r._analyzed)
+      .map(({ _analyzed, ...rest }) => rest);
   }
 
-  window.Independence = { analyze, computeSummary, reclassify, ifBucket, assignCategory };
+  window.Independence = { analyze, computeSummary, reclassify, ifBucket, assignCategory, classifyOne, mergeCiting };
 })();

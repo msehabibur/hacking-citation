@@ -85,13 +85,14 @@ function run(key){
   var a=h.querySelector('a');var el=a||h;
   var n=norm(el.textContent||'');if(!n)return;
   var hit=titles[n]===1;
-  if(!hit){for(var x=0;x<keys.length;x++){var kk=keys[x];
-   if(kk.length>=40&&(kk.indexOf(n)===0||n.indexOf(kk)===0)){hit=true;break;}}}
+  if(!hit&&n.length>=25){for(var x=0;x<keys.length;x++){var kk=keys[x];
+   if(kk.length>=25&&(kk.indexOf(n)===0||n.indexOf(kk)===0)){hit=true;break;}}}
   if(hit){el.style.background='#ff0';el.style.boxShadow='0 0 0 3px #ff0';el.style.borderRadius='2px';hi++;}
  });
  var b=document.getElementById('icrBadge');if(b)b.remove();
  b=document.createElement('div');b.id='icrBadge';
- b.innerHTML='<b>'+hi+'</b> independent citation title(s) highlighted'+(paper?' for \\u201c'+dt+'\\u201d':' (cited paper not auto-matched \\u2014 matched against ALL independent titles)')+'. Print: Cmd/Ctrl+P with \\u201cHeaders and footers\\u201d ON. Re-click the bookmarklet on every results page. Double-click this bar to clear the stored key.';
+ var esc=function(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');};
+ b.innerHTML='<b>'+hi+'</b> independent citation title(s) highlighted'+(paper?' for \\u201c'+esc(dt)+'\\u201d':' (cited paper not auto-matched; matched against all independent titles)')+'. Print: Cmd/Ctrl+P with \\u201cHeaders and footers\\u201d ON. Re-click the bookmarklet on every results page. Double-click this bar to clear the stored key.';
  b.style.cssText='position:fixed;top:0;left:0;right:0;z-index:99999;background:#0a7a3d;color:#fff;padding:10px 16px;font:13px/1.5 Arial;box-shadow:0 2px 8px rgba(0,0,0,.35)';
  b.ondblclick=function(){try{localStorage.removeItem(LSK);}catch(e){}b.remove();alert('Stored highlight key cleared.');};
  var st=document.createElement('style');st.textContent='@media print{#icrBadge{display:none!important}}';
@@ -191,7 +192,7 @@ classification, and you print each page yourself. The printed browser header sup
  <a class="bm" href="${bookmarkletHref()}">⭐ Highlight independent citations</a>
  <span class="muted">(if the bookmarks bar is hidden: Cmd/Ctrl+Shift+B)</span></div>
 <div class="step noprint"><b class="n">B</b><b>Copy your highlight key:</b>
- <button class="copy" onclick="navigator.clipboard.writeText(document.getElementById('key').textContent).then(()=>{this.textContent='✓ Copied — paste it when the bookmarklet asks'})">Copy highlight key</button>
+ <button class="copy" onclick="(function(btn){var txt=document.getElementById('key').textContent;function ok(){btn.textContent='✓ Copied — paste it when the bookmarklet asks';}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(ok).catch(fb);}else fb();function fb(){var ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');ok();}finally{document.body.removeChild(ta);}}})(this)">Copy highlight key</button>
  <span class="muted">The first time you click the bookmarklet on scholar.google.com it will ask you to paste this. It is stored there afterwards — one-time step.</span></div>
 
 <h2>Per-page workflow (repeat for each row below)</h2>
@@ -254,14 +255,24 @@ Checkboxes are for your own tracking and are not saved.</p>
     const genDate = ((project.analysis && project.analysis.runAt) || util().nowIso()).slice(0, 10);
     ctx.fillText(`${m.authorConfirmedName || ''} — generated ${genDate} · Independent Citation Report v${util().AppConfig.version}`, 40, 78);
 
+    const nonZero = slices.filter((sl) => sl.value > 0);
     let a0 = -Math.PI / 2;
-    slices.forEach((sl) => {
+    nonZero.forEach((sl) => {
       const a1 = a0 + (sl.value / total) * Math.PI * 2;
-      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, R, a0, a1); ctx.closePath();
+      ctx.beginPath();
+      if (nonZero.length === 1) {
+        ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      } else {
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, R, a0, a1);
+        ctx.closePath();
+      }
       ctx.fillStyle = sl.color; ctx.fill();
-      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3; ctx.stroke();
+      if (nonZero.length > 1) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3; ctx.stroke(); }
       // % label inside slice
-      const mid = (a0 + a1) / 2, lx = cx + Math.cos(mid) * R * 0.62, ly = cy + Math.sin(mid) * R * 0.62;
+      const mid = (a0 + a1) / 2;
+      const lx = nonZero.length === 1 ? cx : cx + Math.cos(mid) * R * 0.62;
+      const ly = nonZero.length === 1 ? cy : cy + Math.sin(mid) * R * 0.62;
       const pct = Math.round((sl.value / total) * 1000) / 10;
       if (pct >= 3) {
         ctx.fillStyle = '#ffffff'; ctx.font = 'bold 22px Arial'; ctx.textAlign = 'center';
@@ -283,7 +294,7 @@ Checkboxes are for your own tracking and are not saved.</p>
     ctx.fillText(`Independent ratio: ${s.independentRatio != null ? Math.round(s.independentRatio * 1000) / 10 + '%' : 'n/a'}`, 640, ly + 44);
 
     canvas.toBlob((blob) => {
-      download(blob, `independent-citation-piechart_${slugName(project)}_${genDate}.png`);
+      if (blob) download(blob, `independent-citation-piechart_${slugName(project)}_${genDate}.png`);
     }, 'image/png');
   }
 

@@ -60,8 +60,12 @@
   }
 
   function csvEscape(v) {
-    const s = String(v == null ? '' : v);
-    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    let s = String(v == null ? '' : v);
+    // Neutralize Excel/Sheets formula injection on text cells (keep negative numbers intact).
+    if (/^[=+@\t\r]/.test(s) || (/^-/.test(s) && !/^-\d+(\.\d+)?$/.test(s))) {
+      s = "'" + s;
+    }
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
 
   function toCsv(rows) {
@@ -70,8 +74,9 @@
 
   function exportCsv(project) {
     const cites = (project.analysis && project.analysis.citations) || [];
+    if (!project.analysis) { alert('Run the analysis first (step 6).'); return; }
     const rows = [COLUMNS, ...cites.map(citationRow)];
-    download(new Blob(['﻿' + toCsv(rows)], { type: 'text/csv;charset=utf-8;' }),
+    download(new Blob(['\uFEFF' + toCsv(rows)], { type: 'text/csv;charset=utf-8;' }),
       filename(project, 'csv'));
   }
 
@@ -134,6 +139,7 @@
   }
 
   function exportExcel(project) {
+    if (!project.analysis) { alert('Run the analysis first (step 6).'); return; }
     if (typeof XLSX === 'undefined') { alert('SheetJS not loaded — check your connection.'); return; }
     const s = (project.analysis && project.analysis.summary) || {};
     const cites = (project.analysis && project.analysis.citations) || [];
@@ -189,6 +195,7 @@
   }
 
   function exportPdf(project) {
+    if (!project.analysis) { alert('Run the analysis first (step 6).'); return; }
     if (typeof window.jspdf === 'undefined') { alert('jsPDF not loaded — check your connection.'); return; }
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF({ unit: 'pt', format: 'letter' });
@@ -207,12 +214,16 @@
 
     doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
     const meta = [
-      `Author: ${pd(m.authorConfirmedName) || '—'}`,
-      `Google Scholar profile: ${profileUrl(m) || '—'}`,
+      `Author: ${pd(m.authorConfirmedName) || '-'}`,
+      `Google Scholar profile: ${pd(profileUrl(m)) || '-'}`,
       `Report generated: ${(project.analysis && project.analysis.runAt || '').replace('T', ' ').slice(0, 19)} UTC`,
       `Papers analyzed: ${project.analysis && project.analysis.analyzedPaperCount || 0}`,
     ];
-    meta.forEach((t) => { doc.text(doc.splitTextToSize(t, W - 80), 40, y); y += 15; });
+    meta.forEach((t) => {
+      const lines = doc.splitTextToSize(t, W - 80);
+      doc.text(lines, 40, y);
+      y += lines.length * 13 + 3;
+    });
     y += 6;
 
     doc.autoTable({
@@ -221,14 +232,14 @@
       body: [
         ['Total citations found', String(s.totalCitations || 0)],
         ['Total verified citations', String(s.totalVerified || 0)],
-        ['Verified INDEPENDENT citations', String(s.totalIndependent || 0)],
-        ['Verified DEPENDENT citations', String(s.totalDependent || 0)],
-        ['UNVERIFIED citations (do not use)', String(s.totalUnverified || 0)],
+        ['Verified independent citations', String(s.totalIndependent || 0)],
+        ['Verified dependent citations', String(s.totalDependent || 0)],
+        ['Unverified citations (do not use)', String(s.totalUnverified || 0)],
         ['Independent citation ratio', pct(s.independentRatio)],
-        ['Independent — IF > 20', String(s.independentIF_gt20 || 0)],
-        ['Independent — IF > 10', String(s.independentIF_gt10 || 0)],
-        ['Independent — top journals (IF >= 10)', String(s.independentTopJournals || 0)],
-        ['Independent — highly-cited citing papers', String(s.independentHighlyCited || 0)],
+        ['Independent (IF > 20)', String(s.independentIF_gt20 || 0)],
+        ['Independent (IF > 10)', String(s.independentIF_gt10 || 0)],
+        ['Independent (top journals, IF >= 10)', String(s.independentTopJournals || 0)],
+        ['Independent (highly-cited citing papers)', String(s.independentHighlyCited || 0)],
       ],
       styles: { fontSize: 9, cellPadding: 4 },
       headStyles: { fillColor: [33, 66, 120] },
@@ -287,9 +298,9 @@
       '',
       'Name matching: names were normalized (accent-folding, punctuation removal, surname + initials parsing). Two names are treated as the same person when surnames match and all shared-position initials agree, plus any author aliases the applicant explicitly confirmed. The matcher is deliberately conservative: when identity is uncertain it favors "dependent", so independent counts are never inflated.',
       '',
-      'Unverified citations: when the full author list of a citing paper could not be retrieved, the citation is marked "UNVERIFIED — do not use" and is excluded from independent and dependent counts.',
+      'Unverified citations: when the full author list of a citing paper could not be retrieved, the citation is marked "Unverified - do not use" and is excluded from independent and dependent counts.',
       '',
-      'Impact Factor: journal Impact Factors were taken only from a metrics table uploaded by the applicant (source shown per row). Where no match was found, Impact Factor is reported as "Unknown". No Impact Factor values were estimated or guessed.',
+      `Journal impact metrics: ${pd((project.impact && project.impact.source) || (project.analysis && project.analysis.impactSource) || 'None loaded (all reported as Unknown)')}. Where no match was found, the metric is reported as "Unknown".`,
       '',
       `Audit trail: every citation record in the accompanying CSV/Excel files includes its source database, source URL, retrieval timestamp, classification, shared authors (if any), and a plain-language justification. Report generated by the Independent Citation Report tool v${window.Util.AppConfig.version} on ${(project.analysis && project.analysis.runAt || '').slice(0, 10)}.`,
     ];
@@ -310,5 +321,5 @@
     doc.save(filename(project, 'pdf'));
   }
 
-  window.Exports = { exportCsv, exportExcel, exportPdf, COLUMNS, citationRow, classLabel };
+  window.Exports = { exportCsv, exportExcel, exportPdf, COLUMNS, citationRow, classLabel, csvEscape, toCsv };
 })();

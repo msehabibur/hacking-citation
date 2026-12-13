@@ -7,11 +7,13 @@
 
   function shapeItem(item) {
     if (!item) return null;
+    const normOrcid = window.Names && window.Names.normalizeOrcid;
     const authors = (item.author || []).map((a) => {
       const given = a.given || '';
       const family = a.family || '';
       const name = window.Util.cleanText((a.name || `${given} ${family}`).trim());
       return { name, rawName: name, openalexId: null,
+        orcid: normOrcid ? normOrcid(a.ORCID) : (a.ORCID || null),
         institutions: (a.affiliation || []).map((x) => x.name).filter(Boolean) };
     }).filter((x) => x.name);
     const issn = item.ISSN || [];

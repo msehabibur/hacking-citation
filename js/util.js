@@ -14,7 +14,7 @@ const AppConfig = {
   openAlexApiKey: '',     // optional OpenAlex Premium api_key (from localStorage)
   s2ApiKey: '',           // optional Semantic Scholar API key (from localStorage)
   institutionalProxy: '', // optional EZproxy prefix for one-click full-text access
-  version: '1.3.0',
+  version: '1.4.0',
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -45,7 +45,7 @@ async function fetchJSON(url, { retries = 5, headers = {}, bypassCircuit = false
         // Honor Retry-After when present; otherwise exponential backoff.
         // quick mode (interactive clicks) caps the wait so the UI can fall back fast.
         const ra = parseInt(res.headers.get('Retry-After') || '', 10);
-        let wait = ra ? Math.min(ra * 1000, 30000) : Math.min(1500 * 2 ** attempt, 20000);
+        let wait = (Number.isFinite(ra) && ra > 0) ? Math.min(ra * 1000, 30000) : Math.min(1500 * 2 ** attempt, 20000);
         if (quick) wait = Math.min(wait, 2500);
         if (res.status === 429 && typeof window.__rateLimitNotify === 'function') window.__rateLimitNotify(wait);
         // If the breaker just tripped, stop retrying this call now (fail fast).
@@ -58,11 +58,14 @@ async function fetchJSON(url, { retries = 5, headers = {}, bypassCircuit = false
       if (!res.ok) {
         // 404 etc. — return null so callers can treat as "not found".
         if (res.status === 404) return null;
-        throw new Error(`HTTP ${res.status} for ${url}`);
+        const err = new Error(`HTTP ${res.status} for ${url}`);
+        // Permanent 4xx errors (other than 408/429) will not succeed on retry.
+        if (res.status >= 400 && res.status < 500 && res.status !== 408) err.__noRetry = true;
+        throw err;
       }
       return await res.json();
     } catch (e) {
-      if (e && e.__circuit) throw e;   // fast-fail: don't retry circuit trips
+      if (e && (e.__circuit || e.__noRetry)) throw e;   // fast-fail
       lastErr = e;
       const wait = Math.min(1500 * 2 ** attempt, 12000);
       await sleep(wait);
@@ -99,20 +102,29 @@ async function mapLimit(items, worker, { concurrency = AppConfig.maxConcurrent, 
   return results;
 }
 
-/** Normalize a DOI to bare lowercase form (strip URL prefix). */
+/** Normalize a DOI to bare lowercase form (strip URL prefix and trailing punctuation). */
 function normalizeDoi(doi) {
   if (!doi) return null;
-  let d = String(doi).trim().toLowerCase();
-  d = d.replace(/^https?:\/\/(dx\.)?doi\.org\//, '');
+  let d = String(doi).trim();
+  try { d = decodeURIComponent(d); } catch (_) { /* keep raw if malformed % sequence */ }
+  d = d.trim().toLowerCase();
+  d = d.replace(/^https?:\/\/(dx\.|www\.)?doi\.org\//, '');
   d = d.replace(/^doi:\s*/, '');
+  d = d.replace(/[.,;]+$/, '');
   return d || null;
+}
+
+/** True if the value normalizes to a syntactically valid DOI (10.xxxx/...). */
+function isValidDoi(doi) {
+  const d = normalizeDoi(doi);
+  return !!(d && /^10\.\d{4,9}\/\S+/.test(d));
 }
 
 /** Loose title normalization for comparison. */
 function normTitle(t) {
   return (t || '')
     .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
@@ -148,8 +160,10 @@ function normIssn(issn) {
   return s.slice(0, 4) + '-' + s.slice(4);
 }
 
+let uidSeq = 0;
 function uid(prefix = 'id') {
-  return `${prefix}_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
+  uidSeq = (uidSeq + 1) % 1000000;
+  return `${prefix}_${Math.random().toString(36).slice(2, 8)}${Date.now().toString(36).slice(-4)}${uidSeq.toString(36)}`;
 }
 
 function nowIso() {
@@ -164,7 +178,7 @@ function nowIso() {
 function cleanText(s) {
   if (s == null) return s;
   let t = String(s);
-  t = t.replace(/<\/?[a-zA-Z][^>]*>/g, '');                 // HTML tags
+  t = t.replace(/<\/?[a-zA-Z][a-zA-Z0-9:-]*(?:\s+[^<>]*)?\/?>/g, ''); // HTML tags (keeps math like x < y > 0)
   t = t.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
        .replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&nbsp;/g, ' ');
   t = t.replace(/&#(\d+);/g, (_, n) => { try { return String.fromCodePoint(+n); } catch { return ''; } });
@@ -188,15 +202,17 @@ const PDF_CHAR_MAP = {
   '“': '"', '”': '"', '‘': "'", '’': "'", '′': "'", '″': '"',
   '→': '->', '←': '<-', '↔': '<->', '⇒': '=>',
   'α': 'alpha', 'β': 'beta', 'γ': 'gamma', 'δ': 'delta', 'ε': 'epsilon',
-  'ζ': 'zeta', 'η': 'eta', 'θ': 'theta', 'κ': 'kappa', 'λ': 'lambda',
-  'μ': 'mu', 'µ': 'mu', 'ν': 'nu', 'ξ': 'xi', 'π': 'pi', 'ρ': 'rho',
-  'σ': 'sigma', 'τ': 'tau', 'φ': 'phi', 'χ': 'chi', 'ψ': 'psi', 'ω': 'omega',
-  'Δ': 'Delta', 'Γ': 'Gamma', 'Θ': 'Theta', 'Λ': 'Lambda', 'Π': 'Pi',
-  'Σ': 'Sigma', 'Φ': 'Phi', 'Ψ': 'Psi', 'Ω': 'Omega',
+  'ζ': 'zeta', 'η': 'eta', 'θ': 'theta', 'ι': 'iota', 'κ': 'kappa', 'λ': 'lambda',
+  'μ': 'mu', 'µ': 'mu', 'ν': 'nu', 'ξ': 'xi', 'ο': 'o', 'π': 'pi', 'ρ': 'rho',
+  'σ': 'sigma', 'ς': 'sigma', 'τ': 'tau', 'υ': 'upsilon', 'φ': 'phi', 'ϕ': 'phi', 'χ': 'chi', 'ψ': 'psi', 'ω': 'omega',
+  'Α': 'Alpha', 'Β': 'Beta', 'Γ': 'Gamma', 'Δ': 'Delta', 'Ε': 'Epsilon', 'Ζ': 'Zeta', 'Η': 'Eta',
+  'Θ': 'Theta', 'Ι': 'Iota', 'Κ': 'Kappa', 'Λ': 'Lambda', 'Μ': 'Mu', 'Ν': 'Nu', 'Ξ': 'Xi',
+  'Π': 'Pi', 'Ρ': 'Rho', 'Σ': 'Sigma', 'Τ': 'Tau', 'Υ': 'Upsilon', 'Φ': 'Phi', 'Χ': 'Chi', 'Ψ': 'Psi', 'Ω': 'Omega',
   '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4', '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9',
   '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9',
   '⁻': '-', '⁺': '+', '×': 'x', '÷': '/', '‖': '||', '∕': '/',
-  'ł': 'l', 'Ł': 'L', 'đ': 'd', 'Đ': 'D', 'ı': 'i',
+  '∞': 'inf', '∂': 'd', '∇': 'grad', '∈': 'in', '⟨': '<', '⟩': '>', '•': '-', '·': '-',
+  'ł': 'l', 'Ł': 'L', 'đ': 'd', 'Đ': 'D', 'ı': 'i', 'ø': 'o', 'Ø': 'O', 'ß': 'ss', 'æ': 'ae', 'Æ': 'AE', 'œ': 'oe', 'Œ': 'OE',
 };
 function pdfSafe(s) {
   if (s == null) return s;
@@ -204,7 +220,7 @@ function pdfSafe(s) {
     if (PDF_CHAR_MAP[ch] != null) return PDF_CHAR_MAP[ch];
     if (ch.codePointAt(0) <= 0xff) return ch;
     // Accented letters outside Latin-1 (č, ş, ń, …): strip the accent.
-    const base = ch.normalize('NFKD').replace(/[̀-ͯ]/g, '');
+    const base = ch.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
     if (base && [...base].every((c) => c.codePointAt(0) <= 0xff)) return base;
     return '?';
   }).join('');
@@ -220,6 +236,6 @@ function escapeHtml(s) {
 }
 
 window.Util = {
-  AppConfig, sleep, fetchJSON, mapLimit, normalizeDoi, normTitle,
+  AppConfig, sleep, fetchJSON, mapLimit, normalizeDoi, isValidDoi, normTitle,
   titleSimilarity, normIssn, uid, nowIso, escapeHtml, cleanText, pdfSafe,
 };

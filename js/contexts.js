@@ -35,7 +35,7 @@
   async function enrich(project, onProgress = () => {}) {
     const a = project.analysis;
     if (!a || !a.citations) throw new Error('Run the analysis first.');
-    const papers = (project.papers || []).filter((p) => p.include && p.openalexId);
+    const papers = (project.papers || []).filter((p) => p.include && p.doi);
 
     // Index citations by cited paper for quick merge.
     const byCited = {};
@@ -44,13 +44,14 @@
     }
 
     let matched = 0, withContext = 0;
+    const matchedIds = new Set();
     for (let i = 0; i < papers.length; i++) {
       const paper = papers[i];
       onProgress('paper', i, papers.length, paper.canonicalTitle || paper.title);
       let ctxList = [];
       try {
         ctxList = await window.SemanticScholar.getCitationContexts(
-          paper.doi || paper.openalexId, (n) => onProgress('ctx', n, null, paper.title));
+          paper.doi, (n) => onProgress('ctx', n, null, paper.title));
       } catch (e) { continue; }
 
       // Build lookup maps for this paper's citations.
@@ -58,21 +59,33 @@
       const byDoi = {}; const byTitle = {};
       for (const c of targets) {
         if (c.doi) byDoi[normalizeDoi(c.doi)] = c;
-        byTitle[normTitle(c.citingTitle)] = c;
+        const tKey = normTitle(c.citingTitle);
+        if (tKey) byTitle[tKey] = c;
       }
       for (const ctx of ctxList) {
-        let rec = (ctx.doi && byDoi[normalizeDoi(ctx.doi)]) || byTitle[normTitle(ctx.title)];
+        const ctxTitle = normTitle(ctx.title);
+        let rec = (ctx.doi && byDoi[normalizeDoi(ctx.doi)]) || (ctxTitle && byTitle[ctxTitle]);
         if (!rec) continue;
-        matched++;
-        rec.contexts = ctx.contexts || [];
-        rec.intents = ctx.intents || [];
-        rec.isInfluential = ctx.isInfluential;
+        // Avoid letting a duplicate empty S2 row overwrite already-populated contexts.
+        const incomingCtx = ctx.contexts || [];
+        if (incomingCtx.length || !(rec.contexts && rec.contexts.length)) {
+          rec.contexts = incomingCtx;
+        }
+        const incomingIntents = ctx.intents || [];
+        if (incomingIntents.length || !(rec.intents && rec.intents.length)) {
+          rec.intents = incomingIntents;
+        }
+        rec.isInfluential = !!(rec.isInfluential || ctx.isInfluential);
         const n = notability(rec);
         rec.notability = n.label;
         rec.notabilityReason = n.reason;
-        if (rec.contexts.length) withContext++;
+        if (!matchedIds.has(rec.id)) {
+          matchedIds.add(rec.id);
+          matched++;
+        }
       }
     }
+    withContext = a.citations.filter((c) => c.contexts && c.contexts.length).length;
 
     // Any citation not touched gets an Unknown notability so the column is complete.
     for (const c of a.citations) {
