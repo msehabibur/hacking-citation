@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="300" viewBox="0 0 820 300" font-family="Arial Narrow, Arial, sans-serif">
 <rect width="820" height="300" rx="12" fill="#ffffff"/>
 <text x="48" y="30" font-size="20" fill="#111827">Visits per week</text>
-<text x="48" y="52" font-size="14" fill="#5b6676">473 visits and 80 reports made from 10 Jul 2026 to 17 Dec 2026</text>
+<text x="48" y="52" font-size="14" fill="#5b6676">479 visits and 81 reports made from 10 Jul 2026 to 17 Dec 2026</text>
 <line x1="48" x2="804" y1="264.0" y2="264.0" stroke="#e5e9ef" stroke-width="1"/>
 <text x="40" y="268.0" font-size="12" fill="#5b6676" text-anchor="end">0</text>
 <line x1="48" x2="804" y1="216.5" y2="216.5" stroke="#e5e9ef" stroke-width="1"/>
@@ -25,6 +25,6 @@
 <text x="583.5" y="286" font-size="12" fill="#5b6676">Nov</text>
 <path d="M744.8 264.0V258.0q0 -4 4 -4h16.0q4 0 4 4V264.0Z" fill="#0891B2"><title>Week of 7 Dec 2026: 21</title></path>
 <text x="741.0" y="286" font-size="12" fill="#5b6676">Dec</text>
-<path d="M776.3 264.0V264.0q0 -0.47500000000002274 0.47500000000002274 -0.47500000000002274h23.0q0.47500000000002274 0 0.47500000000002274 0.47500000000002274V264.0Z" fill="#0891B2"><title>Week of 14 Dec 2026: 1</title></path>
+<path d="M776.3 264.0V264.0q0 -3.3249999999999886 3.3249999999999886 -3.3249999999999886h17.4q3.3249999999999886 0 3.3249999999999886 3.3249999999999886V264.0Z" fill="#0891B2"><title>Week of 14 Dec 2026: 7</title></path>
 <line x1="48" x2="804" y1="264" y2="264" stroke="#c9d1db" stroke-width="1"/>
 </svg>
