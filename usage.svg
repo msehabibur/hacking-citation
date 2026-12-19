@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="300" viewBox="0 0 820 300" font-family="Arial Narrow, Arial, sans-serif">
 <rect width="820" height="300" rx="12" fill="#ffffff"/>
 <text x="48" y="30" font-size="20" fill="#111827">Visits per week</text>
-<text x="48" y="52" font-size="14" fill="#5b6676">479 visits and 81 reports made from 10 Jul 2026 to 18 Dec 2026</text>
+<text x="48" y="52" font-size="14" fill="#5b6676">479 visits and 81 reports made from 10 Jul 2026 to 19 Dec 2026</text>
 <line x1="48" x2="804" y1="264.0" y2="264.0" stroke="#e5e9ef" stroke-width="1"/>
 <text x="40" y="268.0" font-size="12" fill="#5b6676" text-anchor="end">0</text>
 <line x1="48" x2="804" y1="216.5" y2="216.5" stroke="#e5e9ef" stroke-width="1"/>
